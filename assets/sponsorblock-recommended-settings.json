@@ -1,0 +1,26 @@
+{
+  "categorySelections": [
+    { "name": "sponsor", "option": 2 },
+    { "name": "exclusive_access", "option": 0 },
+    { "name": "selfpromo", "option": 2 },
+    { "name": "outro", "option": 1 },
+    { "name": "preview", "option": 1 },
+    { "name": "interaction", "option": 2 },
+    { "name": "intro", "option": 1 },
+    { "name": "filler", "option": 0 },
+    { "name": "poi_highlight", "option": 0 },
+    { "name": "chapter", "option": 0 },
+    { "name": "music_offtopic", "option": 0 },
+    { "name": "hook", "option": 0 }
+  ],
+  "disableSkipping": false,
+  "fullVideoSegments": true,
+  "manualSkipOnFullVideo": true,
+  "autoSkipOnMusicVideos": false,
+  "showTimeWithSkips": true,
+  "dontShowNotice": false,
+  "showUpcomingNotice": false,
+  "noticeVisibilityMode": 1,
+  "audioNotificationOnSkip": false,
+  "darkMode": true
+}

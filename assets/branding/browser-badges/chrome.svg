@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en-GB" width="256" height="256" viewBox="0 0 10 10" role="img" aria-labelledby="title desc">
+  <title id="title">Chrome profile indicator</title>
+  <desc id="desc">A green circular badge with a white letter C. This is a browser indicator, not Chrome's official logo.</desc>
+  <circle cx="5" cy="5" r="5" fill="#202020"/>
+  <circle cx="5" cy="5" r="4.65" fill="#FFFFFF"/>
+  <circle cx="5" cy="5" r="4.3" fill="#167B3D"/>
+  <path fill="#FFFFFF" d="M 7.4 3.1 L 6.4 4 Q 5.9 3.4 5.05 3.4 Q 3.7 3.4 3.7 5 Q 3.7 6.6 5.05 6.6 Q 5.9 6.6 6.4 6 L 7.4 6.9 Q 6.5 8 4.9 8 Q 2.2 8 2.2 5 Q 2.2 2 4.9 2 Q 6.5 2 7.4 3.1 Z"/>
+</svg>

@@ -1,0 +1,10 @@
+{
+  "name": "youtube-router-ui-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test --test-concurrency=1 scripts/onboarding-ui.test.mjs scripts/waveform-companion.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.0"
+  }
+}

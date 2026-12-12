@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="color-scheme" content="dark">
+  <title>Set up YouTube Router</title>
+  <style>
+    :root{color-scheme:dark;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-size:15px;--bg:#111215;--panel:#1b1d22;--text:#f5f5f7;--muted:#b3b5be;--faint:#858995;--line:#373a44;--red:#fa4a50;--red-hover:#ff656a;--focus:#ffd0d1;--green:#88dfb4}
+    *{box-sizing:border-box}body{margin:0;min-width:320px;min-height:100vh;background:radial-gradient(ellipse at 9% 0%,#3b2025 0,transparent 48%),radial-gradient(ellipse at 100% 100%,#222837 0,transparent 48%),var(--bg);color:var(--text);padding:24px;display:grid;place-items:center}button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:4px}button:disabled{opacity:.43}button,select{-webkit-tap-highlight-color:transparent}button{touch-action:manipulation}[hidden]{display:none!important}
+    .shell{width:min(1040px,100%);min-height:570px;height:min(720px,calc(100vh - 48px));display:grid;grid-template-columns:245px minmax(0,1fr);overflow:hidden;border:1px solid #45414a;border-radius:24px;background:var(--panel);box-shadow:0 32px 100px #0006,inset 0 1px #ffffff06}
+    .rail{position:relative;overflow:hidden;padding:34px 28px;display:flex;flex-direction:column;background:linear-gradient(150deg,#282329 0%,#202126 60%,#242831 100%);border-right:1px solid #ffffff0a}
+    .brand{display:flex;align-items:center;gap:11px;font-size:14px;line-height:1.35;letter-spacing:-.2px;font-weight:650}.brand-mark{width:30px;height:23px;border-radius:7px;background:#ff353e;flex:none;display:grid;place-items:center;box-shadow:0 4px 18px #f43c4830}.brand-mark:after{content:"";border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid white;margin-left:2px}.rail-steps{list-style:none;padding:0;margin:38px 0 0;display:grid;gap:24px;position:relative;z-index:1}.rail-steps li{display:flex;gap:12px;align-items:center;font-size:12px;line-height:1.3;color:#b0adb6}.step-number{display:grid;place-items:center;width:25px;height:25px;flex:none;border:1px solid #5f5b65;border-radius:50%;font-size:11px;color:#c8c3cc}.rail-steps .current{color:white}.rail-steps .current .step-number{border-color:var(--red);background:#fa4a501f;color:#ff8e92;box-shadow:0 0 0 4px #fa4a500a}.rail-steps .done .step-number{border-color:#7caaa0;color:#a4e4cf;background:#80b7a512}.rail-bottom{margin-top:auto;padding-top:32px;font-size:11px;line-height:1.5;color:#a8a2ac}.rail:after{content:"";position:absolute;width:320px;height:320px;border:1px solid #ffffff07;border-radius:50%;bottom:-230px;left:-38px;box-shadow:0 0 0 36px #ffffff02,0 0 0 73px #ffffff02}
+    .main{display:flex;flex-direction:column;min-width:0;min-height:0}.topline{padding:28px 40px 0;display:flex;align-items:center;justify-content:flex-end}.progress{display:flex;gap:5px;width:100px;flex:none}.progress span{height:3px;flex:1;border-radius:5px;background:#494c55}.progress span.active{background:#ff777b}.content{padding:34px 40px 20px;flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#5a5964 transparent}.stage{max-width:630px;margin:0 auto}.stage.enter{animation:stage-enter 220ms cubic-bezier(.2,.7,.25,1)}.stage.reverse.enter{animation-name:stage-back}h1{font-size:33px;line-height:1.14;font-weight:650;letter-spacing:-1px;margin:0 0 15px;outline:none}h1:focus-visible{outline:none}.lead{color:var(--muted);font-size:14px;line-height:1.65;margin:0 0 25px;max-width:520px}.lead strong{font-weight:600;color:#dddde3}.welcome-title{font-size:47px;line-height:1.09;letter-spacing:-1.7px;margin-top:12px;margin-bottom:21px}.welcome-title em{font-style:normal;color:#ff9699}.welcome-intro{max-width:425px;font-size:15px;line-height:1.7;margin-bottom:34px}.features{display:grid;gap:17px;margin-top:6px}.feature{display:flex;align-items:center;gap:14px}.feature-icon{width:35px;height:35px;border-radius:11px;background:#ffffff07;border:1px solid #ffffff0d;display:grid;place-items:center;color:#e5a0a9;flex:none}.feature-icon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.feature strong{font-size:13px;font-weight:600;display:block;line-height:1.4}.feature span{font-size:12px;line-height:1.5;color:var(--muted);display:block;margin-top:1px}.choice-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.browser-card{position:relative;text-align:left;display:flex;align-items:center;gap:12px;min-height:87px;padding:15px 14px;background:#24262d;border:1px solid #3b3e47;border-radius:13px;color:var(--text);transition:border-color 140ms,background 140ms,transform 140ms}.browser-card:hover{background:#2b2d36;border-color:#696774;transform:translateY(-1px)}.browser-card[aria-pressed=true]{border-color:#ff7d83;background:#36282e;box-shadow:inset 0 0 0 1px #ff7d8340}.browser-badge{width:37px;height:37px;flex:none;display:grid;place-items:center;border-radius:12px;background:#43536b;color:white;font-size:18px;font-weight:700;box-shadow:inset 0 0 0 1px #ffffff18}.browser-badge.firefox{background:linear-gradient(135deg,#a541a2,#d96536);color:#fff1df}.browser-badge.zen{background:linear-gradient(135deg,#9d8973,#62594d);color:#fff2de}.browser-badge.chrome{background:linear-gradient(140deg,#bc3d43,#a17736 55%,#41866c)}.browser-badge.edge{background:linear-gradient(135deg,#23866e,#297aab)}.browser-badge.brave{background:linear-gradient(135deg,#b7532d,#9b3b43)}.browser-badge.opera{background:linear-gradient(135deg,#bd354f,#8e2348)}.browser-name{display:block;font-size:14px;font-weight:600;line-height:1.4;margin-right:13px}.browser-description{display:block;font-size:11px;color:#b7b8c2;line-height:1.45;margin-top:3px}.selection-dot{position:absolute;right:10px;top:11px;width:12px;height:12px;border-radius:50%;border:1px solid #72717c}.browser-card[aria-pressed=true] .selection-dot{border-color:#ff969b;background:#ff969b;box-shadow:inset 0 0 0 3px #36282e}.note{color:#b2b4bf;font-size:12px;line-height:1.6;margin:17px 0 0}.note strong{color:#dddde4;font-weight:600}.empty-card{padding:24px;border:1px dashed #68616a;border-radius:14px;color:#c6c3cc;font-size:14px;line-height:1.6}.profile-options{display:grid;gap:11px}.profile-choice{display:flex;text-align:left;gap:15px;padding:20px;border:1px solid #42434e;border-radius:14px;background:#24262c;color:var(--text);transition:background 140ms,border-color 140ms}.profile-choice:hover{background:#2a2c34;border-color:#696774}.profile-choice[aria-pressed=true]{border-color:#ff7d83;background:#36282e;box-shadow:inset 0 0 0 1px #ff7d8333}.radio{width:19px;height:19px;flex:none;border:1px solid #777783;border-radius:50%;margin-top:2px}.profile-choice[aria-pressed=true] .radio{border-color:#ffa5a8;background:#ffa5a8;box-shadow:inset 0 0 0 5px #36282e}.choice-title{display:block;font-size:14px;font-weight:600;line-height:1.45}.choice-description{display:block;font-size:12px;color:#bfc0c9;line-height:1.6;margin-top:6px}.tag{display:inline-block;vertical-align:1px;color:#ffc2c5;background:#fa4a5016;padding:2px 6px;border-radius:5px;font-size:9px;font-weight:650;letter-spacing:.15px;margin-left:7px}.profile-select{margin-top:18px}.profile-select label{display:block;color:#d9d9e1;font-size:12px;margin-bottom:8px}.profile-select select{display:block;width:100%;background:#24262c;color:#f5f5f7;border:1px solid #62606d;border-radius:9px;min-height:42px;padding:8px 12px}.addon-head{display:flex;gap:15px;align-items:center;margin-bottom:21px}.addon-symbol{width:58px;height:58px;display:grid;place-items:center;border-radius:17px;flex:none;border:1px solid #ffffff1a;background:linear-gradient(145deg,#453d5b,#302d3c);color:#d7c6ff}.addon-symbol.suite{background:linear-gradient(145deg,#532c34,#36272e);color:#ffb8bc}.addon-symbol.sponsorblock{background:linear-gradient(145deg,#334c40,#29372f);color:#b0e6c1}.install-instructions{padding-left:21px;margin:0;display:grid;gap:9px;color:#d5d5de;font-size:13px;line-height:1.6}.settings-template{padding:16px 18px;margin-top:18px;border:1px solid #44474f;border-radius:13px;background:#23262b}.settings-template h2{font-size:13px;line-height:1.5;margin:0 0 8px;font-weight:600}.settings-template p{font-size:12px;line-height:1.65;color:#c1bdcb;margin:8px 0 12px}.settings-template .template-status{margin:10px 0 0;color:#b0e6c1}.settings-template .template-status:empty{display:none}.addon-symbol svg{width:29px;height:29px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.addon-label{font-size:11px;color:#b8b3c5;line-height:1.5}.addon-name{font-size:17px;font-weight:600;letter-spacing:-.3px;line-height:1.5}.addon-benefits{list-style:none;padding:0;margin:0;display:grid;gap:12px}.addon-benefits li{display:flex;align-items:flex-start;gap:10px;color:#d5d5de;font-size:13px;line-height:1.5}.check-icon{color:#f1a3ad;line-height:1.6}.install-status{background:#252730;border:1px solid #494651;border-radius:13px;padding:18px;margin-top:20px}.status-heading{font-size:13px;font-weight:600;line-height:1.5;display:flex;gap:9px;align-items:center}.status-dot{width:7px;height:7px;border-radius:50%;background:#e8b77f;flex:none}.install-status.success{border-color:#547566;background:#25302d}.success .status-dot{background:var(--green)}.status-copy{color:#c1bdcb;font-size:12px;line-height:1.65;margin:8px 0 0}.success .status-copy{color:#bad1c5}.status-actions{display:flex;flex-wrap:wrap;gap:14px;margin-top:13px}.inline-button{border:0;padding:0;background:transparent;color:#ffafb3;font-size:12px;line-height:1.5;font-weight:600;text-align:left}.inline-button:hover{text-decoration:underline}.button-icon{display:inline-block;margin-left:7px;vertical-align:0;font-size:16px;font-weight:400}.summary{border:1px solid #44434d;background:#23252b;border-radius:15px;overflow:hidden;margin-top:24px}.summary-row{display:flex;gap:20px;justify-content:space-between;align-items:center;padding:15px 18px;border-bottom:1px solid #3c3d46;font-size:12px;line-height:1.5}.summary-row:last-child{border:0}.summary-label{color:#b9bac5}.summary-value{text-align:right;color:#f1f0f5;max-width:65%;overflow-wrap:anywhere}.summary-value .subtle{font-size:10px;color:#b2b3be;display:block}.ready-roundel{width:51px;height:51px;border-radius:50%;display:grid;place-items:center;background:#284138;color:#a1e6c1;margin-bottom:23px;box-shadow:0 0 0 7px #8cdfa606}.ready-roundel svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.ready-actions{margin-top:18px;display:flex;gap:22px;flex-wrap:wrap}.ready-actions .inline-button{font-size:11px;color:#bfbcc9}.error-banner{display:flex;gap:10px;padding:12px 14px;border:1px solid #9c565e;background:#432c33;color:#ffdadd;border-radius:10px;margin:0 0 21px;font-size:12px;line-height:1.6;overflow-wrap:anywhere}.error-banner span:first-child{flex:none;font-weight:700}.recovery-card{padding:19px;border:1px solid #81505a;background:#38292f;border-radius:13px;color:#ffd7dc;font-size:13px;line-height:1.65;margin-top:22px;overflow-wrap:anywhere}.recovery-helper{font-size:12px;line-height:1.7;color:#bfc0c9;margin-top:20px}.footer{padding:20px 40px 27px;display:flex;align-items:center;gap:12px;border-top:1px solid #ffffff07;min-height:92px}.footer .spacer{flex:1}.button{display:inline-flex;align-items:center;justify-content:center;gap:11px;min-height:42px;border-radius:10px;border:1px solid transparent;font-size:12px;font-weight:600;padding:10px 18px;white-space:nowrap;transition:background 140ms,border-color 140ms,transform 140ms}.button:active:not(:disabled){transform:translateY(1px)}.primary{background:var(--red);color:#160709;box-shadow:0 4px 14px #f8414724}.primary:hover:not(:disabled){background:var(--red-hover)}.secondary{color:#dbdbe3;background:#292b33;border-color:#484a56}.secondary:hover:not(:disabled){background:#353741;border-color:#75727e}.quiet{background:transparent;color:#c6c4d0;padding-left:10px;padding-right:10px}.quiet:hover:not(:disabled){background:#ffffff09;color:white}.arrow{font-size:16px;line-height:1}.loading{opacity:.65}.busy-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    @keyframes stage-enter{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}@keyframes stage-back{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:translateX(0)}}
+    @media(min-width:1100px) and (min-height:760px){.content{padding-top:45px}}
+    @media(max-width:880px){body{padding:18px}.shell{grid-template-columns:204px minmax(0,1fr);height:calc(100vh - 36px);min-height:540px;border-radius:20px}.rail{padding:28px 22px}.rail-steps{gap:20px;margin-top:29px}.rail-steps li{font-size:11px;gap:10px}.topline{padding:25px 28px 0}.content{padding:29px 28px 18px}.footer{padding:17px 28px 22px;gap:8px;min-height:83px}h1{font-size:29px}.welcome-title{font-size:40px}.welcome-intro{font-size:14px}.lead{font-size:13px;margin-bottom:20px}.browser-card{gap:9px;padding:12px 10px;min-height:83px}.browser-badge{width:31px;height:31px;border-radius:10px;font-size:16px}.browser-name{font-size:12px}.browser-description{font-size:10px}.button{padding:10px 14px}.profile-choice{padding:16px;gap:12px}.choice-title{font-size:13px}.tag{font-size:8px}.addon-head{margin-bottom:19px}.features{gap:15px}}
+    @media(max-width:680px){body{padding:12px;display:block}.shell{grid-template-columns:1fr;min-height:calc(100vh - 24px);height:auto;border-radius:18px}.rail{display:none}.main{min-height:calc(100vh - 26px)}.topline{padding:25px 25px 0}.content{padding:33px 25px 25px;overflow:visible}.footer{padding:19px 25px 24px;margin-top:auto;flex-wrap:wrap}.welcome-title{font-size:42px}.welcome-intro{margin-bottom:28px}.stage{max-width:500px}.choice-grid{gap:9px}.browser-card{min-height:88px}.browser-name{font-size:13px}.browser-description{font-size:11px}.welcome-title{margin-top:15px}.profile-choice{padding:17px}.choice-title{font-size:14px}.tag{font-size:9px}.summary-row{padding:14px 15px}}
+    @media(max-width:380px){.content,.topline{padding-left:19px;padding-right:19px}.footer{padding-left:15px;padding-right:15px;gap:3px}.button{padding:10px 12px;font-size:11px}.welcome-title{font-size:36px}.choice-grid{grid-template-columns:1fr}.summary-row{gap:10px}.tag{margin-left:0;margin-top:4px}.choice-title .tag{display:table}}
+    @media(max-width:520px){.footer{gap:8px}.footer .primary{order:5;width:100%;min-height:44px}}
+    @media(min-width:681px) and (max-height:740px){.rail-steps{gap:17px;margin-top:24px}.rail-bottom{padding-top:22px}}
+    @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+    .preset-rules{margin:0 0 14px;padding-left:18px;color:#c1bdcb;font-size:12px;line-height:1.65;display:grid;gap:6px}.preset-rules strong{color:#e1e1e7;font-weight:600}.preset-alternative{margin-top:16px;border-top:1px solid #44474f;padding-top:13px}.preset-alternative summary{cursor:pointer;color:#d5d5de;font-size:12px;line-height:1.6;font-weight:600}.preset-alternative summary:focus-visible{outline:3px solid var(--focus);outline-offset:4px}
+    .manager-heading{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:18px}.manager-heading h1{margin:0}.manager-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:17px}.manager-tools label,.startup-option{font-size:12px;color:#d5d5de;line-height:1.6}.manager-tools select,.rename-form input{background:#24262c;color:#f5f5f7;border:1px solid #62606d;border-radius:8px;min-height:36px;padding:7px 10px;max-width:100%}.managed-list{display:grid;gap:12px}.managed-card{background:#23252c;border:1px solid #42434e;border-radius:12px;padding:15px}.managed-heading{display:flex;align-items:flex-start;gap:10px}.managed-heading input{margin:4px 0 0;accent-color:#ff777b;flex:none}.managed-title{font-size:14px;font-weight:600;line-height:1.5;overflow-wrap:anywhere;margin:0}.managed-meta{font-size:11px;line-height:1.6;color:#bfc0c9;margin:4px 0 0;overflow-wrap:anywhere}.managed-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.managed-badge{font-size:10px;line-height:1.5;border:1px solid #52535c;border-radius:5px;padding:2px 6px;color:#d3d4dd}.managed-badge.default{border-color:#6a9b80;color:#a6e1be}.managed-actions{display:flex;flex-wrap:wrap;gap:13px;margin-top:14px}.manager-bulk{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:20px;padding-top:17px;border-top:1px solid #45434d}.manager-bulk span{font-size:12px;color:#bfc0c9}.danger{color:#ffc2c6}.startup-option{display:flex;align-items:flex-start;gap:9px;margin-top:22px}.startup-option input{accent-color:#ff777b;margin-top:5px}.rename-form{background:#292b33;border:1px solid #62606d;border-radius:12px;padding:16px;margin-bottom:17px}.rename-form label{display:block;font-size:12px;line-height:1.5;margin-bottom:8px}.rename-form input{width:100%}.rename-actions{display:flex;gap:12px;margin-top:12px}.manager-empty{font-size:13px;line-height:1.6;color:#bfc0c9;padding:18px 0}
+    @media(forced-colors:active){.shell,.rail,.browser-card,.profile-choice,.summary,.install-status{border:1px solid CanvasText}.primary{background:ButtonFace;color:ButtonText;border-color:ButtonText}.browser-card[aria-pressed=true],.profile-choice[aria-pressed=true]{outline:2px solid Highlight}.selection-dot,.radio{forced-color-adjust:none}.browser-card[aria-pressed=true] .selection-dot,.profile-choice[aria-pressed=true] .radio{background:Highlight}.brand-mark{forced-color-adjust:none}}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail" aria-label="Setup overview">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>YouTube<br>Router</span></div>
+      <ol class="rail-steps">
+        <li data-rail-step="browser"><span class="step-number" aria-hidden="true">1</span><span>Choose your browser</span></li>
+        <li data-rail-step="profile"><span class="step-number" aria-hidden="true">2</span><span>Make it your space</span></li>
+        <li data-rail-step="tampermonkey"><span class="step-number" aria-hidden="true">3</span><span>Add Tampermonkey</span></li>
+        <li data-rail-step="suite"><span class="step-number" aria-hidden="true">4</span><span>Add Master Suite</span></li>
+        <li data-rail-step="sponsorblock"><span class="step-number" aria-hidden="true">5</span><span>Add SponsorBlock</span></li>
+      </ol>
+      <div class="rail-bottom">No new account needed.<br>Sign in to YouTube when you’re ready.</div>
+    </aside>
+    <main class="main" id="main" aria-busy="true">
+      <header class="topline" id="topline" hidden><div class="progress" id="setup-progress" role="progressbar" aria-label="Setup not started" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></div></header>
+      <div class="content" id="content">
+        <div class="error-banner" id="error-banner" role="alert" hidden><span aria-hidden="true">!</span><span id="error-text"></span></div>
+        <section class="stage" id="welcome" aria-labelledby="welcome-title">
+          <h1 class="welcome-title" id="welcome-title" tabindex="-1">A better place<br>for <em>YouTube.</em></h1>
+          <p class="lead welcome-intro">Make YouTube feel at home on your desktop. Choose a browser, create your own space, and add the extras you want.</p>
+          <div class="features">
+            <div class="feature"><div class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg></div><div><strong>The browser you prefer</strong><span>Use a supported browser already on your computer.</span></div></div>
+            <div class="feature"><div class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="15" rx="3"/><path d="M7 6V4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v2M3 12h18M10 12v3h4v-3"/></svg></div><div><strong>Keep everyday browsing separate</strong><span>Start fresh, without changing your usual browser profile.</span></div></div>
+            <div class="feature"><div class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="#1b1d22"/><circle cx="15" cy="12" r="2" fill="#1b1d22"/><circle cx="10" cy="18" r="2" fill="#1b1d22"/></svg></div><div><strong>Your choice of extras</strong><span>Add Master Suite, or keep things simple. Both are fine.</span></div></div>
+          </div>
+        </section>
+        <section class="stage" id="browser" aria-labelledby="browser-title" hidden>
+          <h1 id="browser-title" tabindex="-1">Which browser would<br>you like to use?</h1>
+          <p class="lead">Choose from the browsers found on this computer. Your default browser won’t change.</p>
+          <div class="choice-grid" id="browser-list" aria-label="Available browsers"></div>
+          <div class="empty-card" id="browser-empty" hidden>No supported browser was found. Install one, then choose <strong>Check again</strong>.</div>
+          <p class="note" id="browser-note">You can change this later in settings.</p>
+        </section>
+        <section class="stage" id="profile" aria-labelledby="profile-title" hidden>
+          <h1 id="profile-title" tabindex="-1">Start with a fresh profile?</h1>
+          <p class="lead" id="profile-lead">Give YouTube its own space in your browser. You can still sign in to your usual YouTube account.</p>
+          <div class="profile-options" aria-label="Profile choice">
+            <button class="profile-choice" id="fresh-profile" data-command="selectProfileMode" data-mode="fresh" aria-pressed="false"><span class="radio" aria-hidden="true"></span><span><span class="choice-title">Create a fresh profile <span class="tag">Recommended</span></span><span class="choice-description">A clean start, separate from your everyday tabs, sign-ins and extensions.</span></span></button>
+            <button class="profile-choice" id="existing-profile" data-command="selectProfileMode" data-mode="existing" aria-pressed="false"><span class="radio" aria-hidden="true"></span><span><span class="choice-title">Use an existing profile</span><span class="choice-description">Use a profile you already have, with its current sign-in and extensions.</span></span></button>
+          </div>
+          <div class="profile-select" id="profile-select" hidden><label for="browser-profiles">Which profile?</label><select id="browser-profiles"><option value="">Choose a profile</option></select><p class="note">Only choose a profile you want this app to use. Your browser may need to be closed first.</p></div>
+          <p class="note" id="fresh-note" hidden>No existing profiles will be copied or removed.</p>
+        </section>
+        <section class="stage" id="tampermonkey" aria-labelledby="tampermonkey-title" hidden>
+          <div class="addon-head"><div class="addon-symbol" aria-hidden="true"><svg viewBox="0 0 32 32"><rect x="4" y="6" width="24" height="20" rx="6"/><circle cx="11" cy="17" r="3"/><circle cx="21" cy="17" r="3"/><path d="M14 17h4M9 6V4M23 6V4"/></svg></div><div><div class="addon-label">Optional</div><div class="addon-name">Tampermonkey</div></div></div>
+          <h1 id="tampermonkey-title" tabindex="-1">Add Tampermonkey?</h1>
+          <p class="lead" id="tampermonkey-lead">This browser extension runs the optional Master Suite script. You can use the app without it.</p>
+          <ul class="addon-benefits"><li><span class="check-icon" aria-hidden="true">✓</span><span>Needed for Master Suite’s extra YouTube controls.</span></li><li><span class="check-icon" aria-hidden="true">✓</span><span>Installed from your browser’s official extension store.</span></li></ul>
+          <div class="install-status" id="tm-status" role="status" aria-live="polite" hidden><div class="status-heading"><span class="status-dot" aria-hidden="true"></span><span id="tm-status-title"></span></div><p class="status-copy" id="tm-status-copy"></p><div class="status-actions" id="tm-status-actions"><button class="inline-button" id="tm-confirm" data-command="confirmTampermonkey">I’ve installed it</button><button class="inline-button" id="tm-reopen" data-command="openTampermonkey">Open the store again ↗</button></div></div>
+          <p class="note" id="tm-note">You’ll approve the installation in your browser. We won’t install anything silently.</p>
+        </section>
+        <section class="stage" id="suite" aria-labelledby="suite-title" hidden>
+          <div class="addon-head"><div class="addon-symbol suite" aria-hidden="true"><svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="20" rx="6"/><path d="m13 12 8 4-8 4Z"/><path d="M8 3v3M24 3v3M8 26v3M24 26v3"/></svg></div><div><div class="addon-label">Optional</div><div class="addon-name">YouTube Master Suite</div></div></div>
+          <h1 id="suite-title" tabindex="-1">Add Master Suite?</h1>
+          <p class="lead">Add the Master Suite script for extra player controls, a more useful queue and adjustable display preferences.</p>
+          <ul class="addon-benefits"><li><span class="check-icon" aria-hidden="true">✓</span><span>Player controls and playback preferences.</span></li><li><span class="check-icon" aria-hidden="true">✓</span><span>Queue tools, including Play next in queue.</span></li><li><span class="check-icon" aria-hidden="true">✓</span><span>Appearance settings, right inside YouTube.</span></li></ul>
+          <div class="install-status" id="suite-status" role="status" aria-live="polite" hidden><div class="status-heading"><span class="status-dot" aria-hidden="true"></span><span id="suite-status-title"></span></div><p class="status-copy" id="suite-status-copy"></p><div class="status-actions" id="suite-status-actions"><button class="inline-button" data-command="openSuite">Open the installer again ↗</button></div></div>
+          <p class="note" id="suite-note">Tampermonkey will show the script and ask you to install it. You remain in control.</p>
+        </section>
+        <section class="stage" id="sponsorblock" aria-labelledby="sponsorblock-title" hidden>
+          <div class="addon-head"><div class="addon-symbol sponsorblock" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v9c0 6-7 11-11 13C12 27 5 22 5 16V7Z"/><path d="m11 11 8 5-8 5ZM22 11v10"/></svg></div><div><div class="addon-label">Optional</div><div class="addon-name">SponsorBlock</div></div></div>
+          <h1 id="sponsorblock-title" tabindex="-1">Add SponsorBlock?</h1>
+          <p class="lead">Use community-submitted skip segments for sponsors and other video sections. SponsorBlock is a separate browser extension: it does not need Tampermonkey or Master Suite.</p>
+          <ol class="install-instructions" aria-label="Install SponsorBlock"><li id="sb-store-instruction"></li><li>Approve the installation and review the permissions shown by your browser.</li><li id="sb-return-instruction"></li></ol>
+          <div class="install-status" id="sb-status" role="status" aria-live="polite" hidden><div class="status-heading"><span class="status-dot" aria-hidden="true"></span><span id="sb-status-title"></span></div><p class="status-copy" id="sb-status-copy"></p><div class="status-actions" id="sb-status-actions"><button class="inline-button" id="sb-confirm" data-command="confirmSponsorBlock">I’ve installed it</button><button class="inline-button" data-command="openSponsorBlock">Open the store again ↗</button></div></div>
+          <div class="settings-template" id="sb-template" hidden>
+            <h2>Recommended settings</h2>
+            <p>A balanced starting point: skip promotional sections automatically, while keeping editorial sections under your control.</p>
+            <ul class="preset-rules" aria-label="Recommended SponsorBlock behaviour"><li><strong>Automatic skip:</strong> sponsors, self-promotion and subscription or interaction prompts.</li><li><strong>Manual skip:</strong> intros, outros and previews. SponsorBlock offers a skip button; you choose whether to use it.</li><li><strong>Timeline only:</strong> filler and hooks remain marked, but are not skipped automatically.</li></ul>
+            <p>Compact automatic-skip notices stay visible so you can undo a skip; whole-video skipping is manual.</p>
+            <p>On a new installation, enabled segments are marked in colour on the video’s progress bar wherever segment data is available. Chapters and full-video labels are shown separately. Existing custom colours and marker visibility are left unchanged.</p>
+            <button class="inline-button" data-command="copySponsorBlockRecommendedSettings">Copy recommended settings</button>
+            <p class="template-status" id="sb-recommended-status" role="status" aria-live="polite"></p>
+            <p>In SponsorBlock Options, open Import/Export, then Import/Export All Options. Choose Edit/copy, paste the copied settings into the text area and choose Save. Do not use Import/Export All Other Data.</p>
+            <p>Both presets exclude account IDs, channel lists and personal statistics; existing identity data stays unchanged. No settings are imported automatically. Copying replaces your current clipboard, and importing remains optional.</p>
+            <details class="preset-alternative" id="sb-current-style"><summary>Current-style preset (more aggressive)</summary><p>This alternative automatically skips sponsors, self-promotion, interaction prompts, intros, outros, previews, filler and hooks. Review these choices before applying them instead of the recommended settings.</p><button class="inline-button" data-command="copySponsorBlockSettings">Copy current-style settings</button><p class="template-status" id="sb-template-status" role="status" aria-live="polite"></p></details>
+          </div>
+          <p class="note">SponsorBlock requests skip segments from its service for the videos you watch. Submitting segments or votes also sends those contributions to SponsorBlock’s servers. You can skip this step.</p>
+        </section>
+        <section class="stage" id="ready" aria-labelledby="ready-title" hidden>
+          <div class="ready-roundel" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></div>
+          <h1 id="ready-title" tabindex="-1">You’re ready to watch.</h1><p class="lead" id="ready-lead">Your YouTube space is ready. Sign in to YouTube whenever you like.</p>
+          <div class="summary" aria-label="Your setup"><div class="summary-row"><span class="summary-label">Browser</span><span class="summary-value" id="summary-browser"></span></div><div class="summary-row"><span class="summary-label">Profile</span><span class="summary-value" id="summary-profile"></span></div><div class="summary-row"><span class="summary-label">Tampermonkey</span><span class="summary-value" id="summary-tm"></span></div><div class="summary-row"><span class="summary-label">Master Suite</span><span class="summary-value" id="summary-suite"></span></div><div class="summary-row"><span class="summary-label">SponsorBlock</span><span class="summary-value" id="summary-sb"></span></div></div>
+          <div class="ready-actions"><button class="inline-button" data-command="restart">Change setup</button><button class="inline-button" data-command="advanced">Troubleshooting</button></div>
+          <p class="note">Your YouTube sign-in stays in your chosen browser profile.</p>
+        </section>
+        <section class="stage" id="profiles" aria-labelledby="profiles-title" hidden>
+          <div class="manager-heading"><h1 id="profiles-title" tabindex="-1">Profiles</h1><button class="button secondary" data-command="newManagedProfile">New setup</button></div>
+          <p class="lead">Open or manage your saved YouTube setups. Removing a setup keeps its browser data in place. Removing owned data moves its sign-in, extensions and local settings to the app’s RemovedProfiles recovery folder; it is not permanently erased.</p>
+          <div class="manager-tools"><label for="manager-filter">Browser</label><select id="manager-filter"><option value="all">All browsers</option><option>Firefox</option><option>Zen</option><option>Chrome</option><option>Edge</option><option>Brave</option></select><button class="inline-button" data-command="retry">Refresh</button><button class="inline-button" data-command="restartSetup">Run setup again</button></div>
+          <form class="rename-form" id="manager-rename" hidden><label for="manager-name">Setup name</label><input id="manager-name" type="text" maxlength="80" autocomplete="off" spellcheck="true" aria-describedby="manager-name-help"><p class="note" id="manager-name-help">Use up to 80 characters. Paths, control characters and leading or trailing spaces are not allowed.</p><div class="rename-actions"><button class="button secondary" type="submit">Save name</button><button class="button quiet" id="manager-rename-cancel" type="button">Cancel</button></div></form>
+          <div class="managed-list" id="managed-list" aria-label="Saved YouTube setups"></div><p class="manager-empty" id="manager-empty" hidden>No setups match this browser. Choose All browsers or create a new setup.</p>
+          <div class="manager-bulk"><span id="manager-selected" role="status" aria-live="polite">0 selected</span><button class="inline-button" id="manager-remove" disabled>Remove selected setups</button><button class="inline-button danger" id="manager-delete" disabled>Delete selected owned data</button></div>
+          <p class="note">Owned-data removal requires confirmation and all windows for the affected browser must be closed. Linked profiles cannot be removed this way. Removed data is retained in RemovedProfiles for recovery, not permanently erased.</p>
+          <label class="startup-option"><input type="checkbox" id="manager-startup">Start YouTube Router with Windows</label><p class="note" id="manager-startup-note"></p>
+        </section>
+        <section class="stage" id="recovery" aria-labelledby="recovery-title" hidden>
+          <h1 id="recovery-title" tabindex="-1">Let’s get setup<br>back on track.</h1>
+          <p class="lead">Something needs attention before we can continue.</p><div class="recovery-card" id="recovery-error">Try again, or open troubleshooting for more options.</div><p class="recovery-helper">Your existing browser profiles have not been removed. You can close this window and return to setup later.</p><div class="ready-actions"><button class="inline-button" data-command="restart">Change setup</button><button class="inline-button" data-command="advanced">Open troubleshooting</button></div>
+        </section>
+      </div>
+      <footer class="footer"><button class="button secondary" id="back" data-command="back" hidden><span class="arrow" aria-hidden="true">←</span>Back</button><button class="button quiet" id="manage-profiles" data-command="manageProfiles">Manage profiles</button><div class="spacer"></div><button class="button quiet" id="skip" hidden>Not now</button><button class="button primary" id="continue" disabled><span id="continue-label">Get started</span><span class="arrow" id="continue-arrow" aria-hidden="true">→</span></button></footer>
+      <div class="busy-label" role="status" aria-live="polite" id="busy-label">Loading setup</div>
+    </main>
+  </div>
+  <script>
+  (() => {
+    'use strict';
+    const stages = ['welcome', 'browser', 'profile', 'tampermonkey', 'suite', 'sponsorblock', 'ready', 'recovery', 'profiles'];
+    const steps = ['browser', 'profile', 'tampermonkey', 'suite', 'sponsorblock'];
+    const $ = id => document.getElementById(id);
+    let state = null, pending = false, pendingFocus = null, primaryCommand = 'next', skipCommand = null;
+    const managerSelected = new Set();
+    let managerRenameId = null, managerPendingAction = null;
+    const setText = (id, value) => { $(id).textContent = value == null ? '' : String(value); };
+    function send(command) {
+      if (pending) return;
+      if (!window.ipc || typeof window.ipc.postMessage !== 'function') {
+        setText('error-text', 'The app connection is unavailable. Please close this window and open setup again.');
+        $('error-banner').hidden = false;
+        $('main').setAttribute('aria-busy', 'false'); setText('busy-label','');
+        return;
+      }
+      pending = true;
+      pendingFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      $('main').setAttribute('aria-busy', 'true');
+      setText('busy-label', 'Working…');
+      document.querySelectorAll('button,select,input').forEach(element => { element.disabled = true; });
+      try { window.ipc.postMessage(JSON.stringify(command)); }
+      catch (_) { pending = false; update({...state, stage:state?.stage || 'recovery', error:'The app connection was interrupted. Please close this window and open setup again.'}); }
+    }
+    function browserKind(name) {
+      const lower = String(name || '').toLowerCase();
+      return ['firefox','zen','chrome','edge','brave','opera'].find(kind => lower.includes(kind)) || 'other';
+    }
+    function renderBrowsers(browsers) {
+      const list = $('browser-list');
+      const expected = JSON.stringify(browsers.map(b => [b.id, b.name, b.description, b.experimental]));
+      if (list.dataset.contents !== expected) {
+        list.replaceChildren();
+        for (const browser of browsers) {
+          const card = document.createElement('button');
+          card.className = 'browser-card'; card.type = 'button'; card.dataset.browserId = browser.id;
+          const badge = document.createElement('span');
+          badge.className = 'browser-badge ' + browserKind(browser.name); badge.setAttribute('aria-hidden', 'true');
+          badge.textContent = String(browser.name || '?').charAt(0).toUpperCase();
+          const copy = document.createElement('span'), name = document.createElement('span'), description = document.createElement('span'), dot = document.createElement('span');
+          name.className = 'browser-name'; name.textContent = browser.name;
+          description.className = 'browser-description'; description.textContent = browser.experimental ? 'Some features need extra checks' : (browser.description || 'Found on this computer');
+          dot.className = 'selection-dot'; dot.setAttribute('aria-hidden', 'true');
+          copy.append(name,description); card.append(badge,copy,dot);
+          card.addEventListener('click', () => send({type:'selectBrowser', id:browser.id})); list.append(card);
+        }
+        list.dataset.contents = expected;
+      }
+      for (const card of list.children) card.setAttribute('aria-pressed', String(card.dataset.browserId === state.selectedBrowser));
+      $('browser-empty').hidden = browsers.length !== 0;
+      const selected = browsers.find(browser => browser.id === state.selectedBrowser);
+      setText('browser-note', selected?.experimental ? 'This browser has limited support for some app features. Setup will keep the available choices clear.' : 'You can change this later in settings.');
+    }
+    function renderProfiles(profiles) {
+      $('fresh-profile').setAttribute('aria-pressed', String(state.profileMode === 'fresh'));
+      $('existing-profile').setAttribute('aria-pressed', String(state.profileMode === 'existing'));
+      $('profile-select').hidden = state.profileMode !== 'existing';
+      $('fresh-note').hidden = state.profileMode !== 'fresh';
+      const select = $('browser-profiles');
+      const expected = JSON.stringify(profiles.map(profile => [profile.id,profile.name]));
+      if (select.dataset.contents !== expected) {
+        select.replaceChildren();
+        const prompt = document.createElement('option'); prompt.value = ''; prompt.textContent = profiles.length ? 'Choose a profile' : 'No profiles found'; select.append(prompt);
+        for (const profile of profiles) { const option = document.createElement('option'); option.value = profile.id; option.textContent = profile.name; select.append(option); }
+        select.dataset.contents = expected;
+      }
+      select.value = state.selectedProfile || '';
+      select.disabled = profiles.length === 0;
+    }
+    function setStatus(prefix, show, success, title, copy, actions) {
+      const box = $(prefix + '-status'); box.hidden = !show; box.classList.toggle('success', success);
+      setText(prefix + '-status-title',title); setText(prefix + '-status-copy',copy);
+      $(prefix + '-status-actions').hidden = !actions;
+    }
+    function managerRecords() { return Array.isArray(state?.managedProfiles) ? state.managedProfiles.filter(profile => profile && typeof profile.id === 'string').slice(0,64) : []; }
+    function updateManagerSelection() {
+      const records = managerRecords(), selected = records.filter(profile => managerSelected.has(profile.id));
+      setText('manager-selected',selected.length + ' selected');
+      $('manager-remove').disabled = pending || !selected.length;
+      $('manager-delete').disabled = pending || !selected.length || selected.some(profile => !profile.owned);
+      $('managed-list').querySelectorAll('input[type=checkbox]').forEach(input => { input.checked = managerSelected.has(input.value); });
+    }
+    function renderManager() {
+      const records = managerRecords(), ids = new Set(records.map(profile => profile.id));
+      for (const id of managerSelected) if (!ids.has(id)) managerSelected.delete(id);
+      if (managerRenameId && !ids.has(managerRenameId)) managerRenameId = null;
+      const filter = $('manager-filter').value, filtered = records.filter(profile => filter === 'all' || profile.browser === filter), list = $('managed-list');
+      const expected = JSON.stringify([filtered,filter]);
+      if (list.dataset.contents !== expected) {
+        list.replaceChildren();
+        for (const profile of filtered) {
+          const card = document.createElement('article'), heading = document.createElement('div'), select = document.createElement('input'), copy = document.createElement('div'), title = document.createElement('h2'), meta = document.createElement('p'), badges = document.createElement('div'), actions = document.createElement('div');
+          card.className = 'managed-card'; heading.className = 'managed-heading'; select.type = 'checkbox'; select.value = profile.id; select.setAttribute('aria-label','Select ' + String(profile.name || 'YouTube setup'));
+          select.addEventListener('change',() => { if (select.checked) managerSelected.add(profile.id); else managerSelected.delete(profile.id); updateManagerSelection(); });
+          title.className = 'managed-title'; title.textContent = profile.name || 'YouTube setup'; meta.className = 'managed-meta'; meta.textContent = String(profile.browser || 'Browser') + ' · ' + String(profile.profileName || 'Browser profile'); badges.className = 'managed-badges';
+          for (const [label,isDefault] of [[profile.owned ? 'App-owned' : 'Linked profile',false],[profile.available ? 'Available' : 'Unavailable',false],[profile.isDefault ? 'Default' : null,true],[String(profile.appearance || '').toLowerCase().includes('black') ? 'Black compact appearance' : 'Browser default appearance',false]]) {
+            if (!label) continue; const badge = document.createElement('span'); badge.className = 'managed-badge' + (isDefault ? ' default' : ''); badge.textContent = label; badges.append(badge);
+          }
+          copy.append(title,meta,badges); heading.append(select,copy); actions.className = 'managed-actions';
+          for (const [label,type,disabled] of [['Open','openManagedProfile',!profile.available],['Rename','renameManagedProfile',false],['Set default','defaultManagedProfile',profile.isDefault || !profile.available],['Create desktop and Start shortcuts','createManagedProfileShortcuts',!profile.available]]) {
+            const button = document.createElement('button'); button.type = 'button'; button.className = 'inline-button'; button.textContent = label; button.disabled = disabled; button.dataset.managerAction = type; button.dataset.profileId = profile.id;
+            button.addEventListener('click',() => {
+              if (type === 'renameManagedProfile') { managerRenameId = profile.id; $('manager-rename').hidden = false; $('manager-name').value = profile.name || ''; $('manager-name').focus(); return; }
+              managerPendingAction = {id:profile.id,type}; send({type,id:profile.id});
+            });
+            actions.append(button);
+          }
+          card.append(heading,actions); list.append(card);
+        }
+        list.dataset.contents = expected;
+      }
+      // The shared update path re-enables controls; restore row-specific guards.
+      for (const button of list.querySelectorAll('button')) {
+        const profile = records.find(profile => profile.id === button.dataset.profileId);
+        button.disabled = !profile || (button.dataset.managerAction !== 'renameManagedProfile' && !profile.available) || (button.dataset.managerAction === 'defaultManagedProfile' && profile.isDefault);
+      }
+      $('manager-empty').hidden = filtered.length !== 0;
+      $('manager-rename').hidden = !managerRenameId;
+      const startup = state.startupState || 'unavailable';
+      $('manager-startup').checked = startup === 'owned';
+      $('manager-startup').disabled = startup !== 'owned' && startup !== 'absent';
+      setText('manager-startup-note',startup === 'foreign' ? 'Another startup entry uses this name. It will not be replaced or removed.' : startup === 'unavailable' ? 'Startup integration is unavailable in this installation.' : startup === 'owned' ? 'The app-owned Windows startup shortcut is enabled.' : 'Windows startup is currently off.');
+      updateManagerSelection();
+    }
+    function update(snapshot) {
+      const previous = state, previousStage = state?.stage;
+      state = snapshot && typeof snapshot === 'object' ? snapshot : {stage:'recovery',error:'Setup could not read its current state. Please try again.'};
+      if (!stages.includes(state.stage)) state = {...state,stage:'recovery',error:'Setup reached an unfamiliar step. Please try again.'};
+      pending = false; document.querySelectorAll('button,select,input').forEach(element => { element.disabled = false; });
+      $('main').setAttribute('aria-busy', 'false'); setText('busy-label','');
+      const stage = state.stage, index = steps.indexOf(stage), browsers = Array.isArray(state.browsers) ? state.browsers : [], profiles = Array.isArray(state.profiles) ? state.profiles : [];
+      if (previousStage === 'profiles' && stage !== 'profiles') { managerSelected.clear(); managerRenameId=null; $('manager-rename').hidden=true; }
+      const backwards = previous && stages.indexOf(stage) < stages.indexOf(previous.stage);
+      for (const name of stages) { $(name).hidden = name !== stage; $(name).classList.toggle('reverse', Boolean(backwards)); }
+      if (stage !== previousStage) { $('content').scrollTop = 0; $(stage).classList.remove('enter'); void $(stage).offsetWidth; $(stage).classList.add('enter'); }
+      $('topline').hidden = stage === 'welcome' || stage === 'profiles';
+      $('setup-progress').setAttribute('aria-label', stage === 'profiles' ? 'Profile manager' : stage === 'ready' ? 'Setup complete' : stage === 'welcome' ? 'Setup not started' : stage === 'recovery' ? 'Setup needs attention' : 'Setup progress: step ' + (index + 1) + ' of 5');
+      if (stage === 'recovery') $('setup-progress').removeAttribute('aria-valuenow');
+      else $('setup-progress').setAttribute('aria-valuenow',String(stage === 'ready' ? steps.length : Math.max(0,index + 1)));
+      document.querySelectorAll('.progress span').forEach((bar,i) => bar.classList.toggle('active',stage === 'ready' || (index >= 0 && i <= index)));
+      document.querySelectorAll('[data-rail-step]').forEach(item => { const i = steps.indexOf(item.dataset.railStep); item.classList.toggle('current', i === index); item.classList.toggle('done',stage === 'ready' || i < index); if (i === index) item.setAttribute('aria-current','step'); else item.removeAttribute('aria-current'); });
+      const error = stage === 'profiles' ? state.managerError : state.error;
+      $('error-banner').hidden = !error || stage === 'recovery'; setText('error-text',error);
+      if (stage === 'recovery') setText('recovery-error',state.error || 'Try again, or open troubleshooting for more options.');
+      renderBrowsers(browsers); renderProfiles(profiles);
+      if (stage === 'profiles') {
+        if (managerPendingAction?.type === 'renameManagedProfile' && !error) managerRenameId = null;
+        renderManager();
+      }
+      const browserName = state.browserName || browsers.find(browser => browser.id === state.selectedBrowser)?.name || 'your browser';
+      setText('profile-lead', 'Give YouTube its own space in ' + browserName + '. You can still sign in to your usual YouTube account.');
+      setText('tampermonkey-lead','This browser extension runs the optional Master Suite script in ' + browserName + '. You can use the app without it.');
+      const tm = state.tampermonkey, suite = state.suite, sb = state.sponsorblock, tmReady = tm === 'detected' || tm === 'confirmed', sbReady = sb === 'detected' || sb === 'confirmed';
+      if (tm === 'detected') setStatus('tm',true,true,'Tampermonkey detected','An enabled Tampermonkey extension was found in this profile.',false);
+      else if (tm === 'confirmed') setStatus('tm',true,true,'Installation confirmed by you','Thanks. We’ll continue using your confirmation, not an automatic installation check.',false);
+      else setStatus('tm',tm === 'waiting' || tm === 'unknown',false,tm === 'unknown' ? 'Installation could not be verified' : 'Finish the installation in ' + browserName,tm === 'unknown' ? 'Automatic checking is not available for every browser. If you have installed it in this profile, confirm below. Otherwise, open the store and approve the installation.' : 'Choose Add to browser in the store and approve the browser’s permission prompt. Then return here to check, or confirm that you installed it.',true);
+      if (!tmReady) setStatus('suite',true,false,'Tampermonkey is needed first','Go back to add Tampermonkey, or choose Not now to continue without the script.',false);
+      else if (suite === 'confirmed') setStatus('suite',true,true,'Installation confirmed by you','We’ve recorded your confirmation. Opening the installer alone does not verify installation.',false);
+      else setStatus('suite',suite === 'waiting',false,'Finish in the Tampermonkey installer','Review the script and choose Install. Return here afterwards and confirm that you installed it.',suite === 'waiting');
+      $('tm-note').hidden = tm === 'waiting' || tm === 'unknown' || tmReady;
+      $('suite-note').hidden = !tmReady || suite === 'waiting' || suite === 'confirmed';
+      const kind = browserKind(browserName), gecko = kind === 'firefox' || kind === 'zen';
+      const store = gecko ? 'Mozilla Add-ons' : kind === 'edge' ? 'Microsoft Edge Add-ons' : 'Chrome Web Store';
+      setText('sb-store-instruction', 'Open SponsorBlock in ' + store + ' for ' + browserName + '.');
+      setText('sb-return-instruction', gecko ? 'Return here and choose Check installation, or confirm that you installed it in this profile.' : 'Return here and confirm that you installed it in this profile. Automatic installation checking is not available for this browser.');
+      if (sb === 'detected') setStatus('sb',true,true,'SponsorBlock detected','An enabled SponsorBlock extension was found in this profile.',false);
+      else if (sb === 'confirmed') setStatus('sb',true,true,'Installation confirmed by you','We’ve recorded your confirmation, not an automatic installation check.',false);
+      else setStatus('sb',sb === 'waiting' || sb === 'unknown',false,sb === 'unknown' ? 'Installation could not be verified' : 'Finish the installation in ' + browserName,sb === 'unknown' ? 'If SponsorBlock is installed in this profile, confirm below. Otherwise, open the store and approve the installation.' : 'Opening the store does not install the extension. Complete the browser’s installation prompt, then return here.',true);
+      $('sb-confirm').hidden = !gecko;
+      $('sb-template').hidden = !state.sponsorblockTemplateAvailable;
+      setText('sb-recommended-status', state.sponsorblockRecommendedSettingsCopied ? 'Recommended settings copied. Paste them into Edit/copy under SponsorBlock’s Import/Export All Options when you are ready.' : '');
+      setText('sb-template-status', state.sponsorblockTemplateCopied ? 'Current-style settings copied. This is the more aggressive preset, not the recommended settings.' : '');
+      setText('summary-browser',browserName);
+      setText('summary-profile',state.profileMode === 'fresh' ? 'Fresh YouTube profile' : (profiles.find(profile => profile.id === state.selectedProfile)?.name || 'Your selected profile'));
+      setText('summary-tm',tm === 'detected' ? 'Detected in this profile' : tm === 'confirmed' ? 'Confirmed by you' : tm === 'skipped' ? 'Not checked during this setup' : 'Not confirmed');
+      setText('summary-suite',suite === 'confirmed' ? 'Confirmed by you' : suite === 'skipped' ? 'Not checked during this setup' : 'Not confirmed');
+      setText('summary-sb',sb === 'detected' ? 'Detected in this profile' : sb === 'confirmed' ? 'Confirmed by you' : sb === 'skipped' ? 'Not checked during this setup' : 'Not confirmed');
+      setText('ready-lead',browserName + ' is ready with your YouTube profile. Sign in to YouTube whenever you like.');
+      $('back').hidden = !state.canBack || stage === 'ready' || stage === 'welcome';
+      $('manage-profiles').hidden = stage === 'profiles';
+      $('continue').hidden = stage === 'profiles';
+      primaryCommand = 'next'; skipCommand = null; let label = 'Continue', allowed = true;
+      if (stage === 'welcome') label = 'Get started';
+      if (stage === 'browser') { allowed = browsers.length === 0 || browsers.some(browser => browser.id === state.selectedBrowser); if (!browsers.length) {label = 'Check again'; primaryCommand = 'retry';} }
+      if (stage === 'profile') { label = state.profileMode === 'existing' ? 'Use this profile' : 'Create profile'; allowed = state.profileMode === 'fresh' || (state.profileMode === 'existing' && profiles.some(profile => profile.id === state.selectedProfile)); }
+      if (stage === 'tampermonkey') { skipCommand = 'skipTampermonkey'; if (!tmReady) {primaryCommand = tm === 'notStarted' || tm === 'skipped' ? 'openTampermonkey' : 'checkTampermonkey'; label = primaryCommand === 'openTampermonkey' ? 'Yes, add Tampermonkey' : 'Check installation';} }
+      if (stage === 'suite') { skipCommand = 'skipSuite'; allowed = tmReady; if (suite !== 'confirmed') {primaryCommand = suite === 'waiting' ? 'confirmSuite' : 'openSuite'; label = suite === 'waiting' ? 'I’ve installed it' : 'Yes, add Master Suite';} }
+      if (stage === 'sponsorblock') { skipCommand = 'skipSponsorBlock'; if (!sbReady) {primaryCommand = sb === 'notStarted' || sb === 'skipped' || !sb ? 'openSponsorBlock' : gecko ? 'checkSponsorBlock' : 'confirmSponsorBlock'; label = primaryCommand === 'openSponsorBlock' ? 'Yes, add SponsorBlock' : primaryCommand === 'checkSponsorBlock' ? 'Check installation' : 'I’ve installed it';} }
+      if (stage === 'ready') { primaryCommand = 'finish'; label = 'Open YouTube'; }
+      if (stage === 'recovery') { primaryCommand = 'retry'; label = 'Try again'; }
+      $('continue').disabled = !allowed; setText('continue-label',label); $('continue-arrow').hidden = primaryCommand === 'checkTampermonkey' || primaryCommand === 'checkSponsorBlock'; $('skip').hidden = !skipCommand;
+      if (stage !== previousStage) requestAnimationFrame(() => { if (state.stage === stage) $(stage).querySelector('h1').focus({preventScroll:true}); });
+      else if (previous && error && error !== (stage === 'profiles' ? previous.managerError : previous.error)) { $('error-banner').setAttribute('tabindex','-1'); $('error-banner').focus({preventScroll:false}); }
+      else if (pendingFocus?.isConnected && !pendingFocus.disabled && !pendingFocus.closest('[hidden]')) pendingFocus.focus({preventScroll:true});
+      else if (stage === 'profiles' && managerPendingAction) { const button = [...$('managed-list').querySelectorAll('button')].find(button => button.dataset.profileId === managerPendingAction.id && button.dataset.managerAction === managerPendingAction.type && !button.disabled); if (button) button.focus({preventScroll:true}); else $('profiles-title').focus({preventScroll:true}); }
+      else if (stage === 'profiles' && pendingFocus) $('profiles-title').focus({preventScroll:true});
+      pendingFocus = null;
+      managerPendingAction = null;
+    }
+    document.querySelectorAll('[data-command]').forEach(button => button.addEventListener('click', () => {
+      const command = {type:button.dataset.command}; if (button.dataset.mode) command.mode = button.dataset.mode; send(command);
+    }));
+    $('continue').addEventListener('click', () => { if (!$('continue').disabled) send({type:primaryCommand}); });
+    $('skip').addEventListener('click', () => { if (skipCommand) send({type:skipCommand}); });
+    $('browser-profiles').addEventListener('change', event => { if (event.target.value) send({type:'selectProfile',id:event.target.value}); });
+    $('manager-filter').addEventListener('change',() => { managerSelected.clear(); renderManager(); });
+    $('manager-rename').addEventListener('submit',event => { event.preventDefault(); if (!managerRenameId) return; managerPendingAction={id:managerRenameId,type:'renameManagedProfile'}; send({type:'renameManagedProfile',id:managerRenameId,name:$('manager-name').value}); });
+    $('manager-rename-cancel').addEventListener('click',() => { managerRenameId=null; $('manager-rename').hidden=true; $('profiles-title').focus({preventScroll:true}); });
+    $('manager-remove').addEventListener('click',() => { if (!$('manager-remove').disabled) send({type:'removeManagedProfiles',ids:[...managerSelected]}); });
+    $('manager-delete').addEventListener('click',() => { if (!$('manager-delete').disabled) send({type:'deleteManagedProfiles',ids:[...managerSelected]}); });
+    $('manager-startup').addEventListener('change',event => { if (!event.target.disabled) send({type:'setStartup',enabled:event.target.checked}); });
+    window.masterSuite = Object.freeze({update});
+    send({type:'ready'});
+  })();
+  </script>
+</body>
+</html>

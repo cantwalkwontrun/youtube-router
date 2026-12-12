@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en-GB" width="300" height="300" viewBox="0 0 300 300">
+  <title>YouTube Window Router — 07D rounded A</title>
+  <desc>Rounded red window with a black-outlined white play symbol emerging from its right edge.</desc>
+  <path fill="#ff0033" fill-rule="evenodd"
+        d="M9 150C9 76 16 51 66 52L215 65C251 68 258 85 258 150S251 232 215 235L66 248C16 249 9 224 9 150Z
+           M52 150C52 91 55 83 82 84L206 92C228 94 230 101 230 150S228 206 206 208L82 216C55 217 52 209 52 150Z"/>
+  <path fill="#fff" stroke="#000" stroke-width="9" stroke-linejoin="round"
+        d="M168 99C168 88 178 82 188 88L282 139C292 144 292 156 282 161L188 212C178 218 168 212 168 201Z"/>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en-GB" width="320" height="320" viewBox="0 0 320 320">
+  <title>YouTube Window Router — compact notification icon</title>
+  <desc>Taller rounded A frame with a transparent centre and a black-outlined play triangle.</desc>
+  <path fill="#ff0033" fill-rule="evenodd"
+        d="M0 160C0 50 6 10 69 11L226 27C265 31 274 53 274 160S265 289 226 293L69 309C6 310 0 270 0 160Z
+           M54 160C54 73 57 57 88 59L210 69C237 71 239 87 239 160S237 249 210 251L88 261C57 263 54 247 54 160Z"/>
+  <path fill="#fff" stroke="#000" stroke-width="14" stroke-linejoin="round"
+        d="M160 84C160 70 172 64 185 72L302 146C316 155 316 165 302 174L185 248C172 256 160 250 160 236Z"/>
+</svg>

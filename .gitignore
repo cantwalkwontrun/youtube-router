@@ -1,0 +1,16 @@
+/target/
+/.build/
+/dist/
+/node_modules/
+/docs/*-TEST-RESULTS.md
+/docs/TEST-RESULTS.md
+/assets/branding/router-07d.*
+/assets/branding/07d-rounded/*.png
+/assets/branding/07d-rounded/b.svg
+/assets/branding/07d-rounded/c.svg
+*.pdb
+*.previous
+browser-selection.json
+profile-registry.json
+onboarding.json
+.router-profile.json

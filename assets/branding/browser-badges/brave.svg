@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en-GB" width="256" height="256" viewBox="0 0 10 10" role="img" aria-labelledby="title desc">
+  <title id="title">Brave profile indicator</title>
+  <desc id="desc">A red-orange circular badge with a white letter B. This is a browser indicator, not Brave's official logo.</desc>
+  <circle cx="5" cy="5" r="5" fill="#202020"/>
+  <circle cx="5" cy="5" r="4.65" fill="#FFFFFF"/>
+  <circle cx="5" cy="5" r="4.3" fill="#C93620"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M 3 2.2 H 5.4 Q 7.3 2.2 7.3 3.7 Q 7.3 4.5 6.6 4.8 Q 7.6 5.2 7.6 6.2 Q 7.6 7.8 5.5 7.8 H 3 Z M 4.4 3.4 V 4.4 H 5.3 Q 5.9 4.4 5.9 3.9 Q 5.9 3.4 5.3 3.4 Z M 4.4 5.6 V 6.6 H 5.5 Q 6.2 6.6 6.2 6.1 Q 6.2 5.6 5.5 5.6 Z"/>
+</svg>
