@@ -1,7 +1,7 @@
-//! Native Firefox worker and non-blocking, profile-bound shortcut hooks.
+//! Native Gecko worker and non-blocking, profile-bound shortcut hooks.
 use crate::{
     Result, RouterError, discovery, launch,
-    model::{BrowserKind, BrowserSelection},
+    model::{BrowserKind, BrowserProfile, BrowserSelection},
     native, native_app,
     paths::KnownRoots,
     routing::{self, StabilityGate},
@@ -230,6 +230,16 @@ unsafe extern "system" fn mouse(code: i32, message: WPARAM, data: LPARAM) -> LRE
     next() // Passive observation: mouse input is never consumed.
 }
 
+/// Only opted-in Zen profiles may use the Gecko worker. A browser-created
+/// registration is still required and validated independently of this policy.
+pub fn routing_profile(kind: BrowserKind, profile: &BrowserProfile, roots: &KnownRoots) -> bool {
+    match kind {
+        BrowserKind::Firefox => true,
+        BrowserKind::Zen => crate::owned_profiles::zen_routing_ready(profile, roots),
+        _ => false,
+    }
+}
+
 pub struct Runtime {
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
@@ -241,15 +251,18 @@ impl Runtime {
         let Some(id) = selection
             .web_app_id
             .as_deref()
-            .filter(|_| selection.browser_kind == BrowserKind::Firefox)
+            .filter(|_| selection.browser_kind.gecko())
         else {
             return Ok(None);
         };
-        if native::legacy_router_running() {
-            return Err(RouterError::ExistingRouterRunning);
-        };
         let catalog = discovery::discover(roots);
         let (browser, profile) = launch::validate_selection(selection, &catalog, roots)?;
+        if !routing_profile(browser.kind, profile, roots) {
+            return Ok(None);
+        }
+        if native::legacy_router_running() {
+            return Err(RouterError::ExistingRouterRunning);
+        }
         let app = native_app::validate(browser, profile, id, roots)?;
         let executable = browser.executable.clone();
         let shared = Arc::new(Shared::new());
@@ -259,8 +272,9 @@ impl Runtime {
         let selection = selection.clone();
         let roots = roots.clone();
         let worker_executable = executable.clone();
+        let observe_mouse = selection.browser_kind == BrowserKind::Firefox;
         let worker = thread::Builder::new()
-            .name("Firefox routing".into())
+            .name(format!("{} routing", selection.browser_kind.name()))
             .spawn(move || {
                 let Ok(automation) = Automation::new() else {
                     let _ = ready_sender.send(false);
@@ -284,7 +298,9 @@ impl Runtime {
                     };
                     if now.saturating_sub(revalidate) >= 2000 {
                         let fresh = discovery::discover(&roots);
-                        if launch::validate_selection(&selection, &fresh, &roots).is_err() {
+                        if !launch::validate_selection(&selection, &fresh, &roots).is_ok_and(
+                            |(browser, profile)| routing_profile(browser.kind, profile, &roots),
+                        ) {
                             break;
                         };
                         revalidate = now;
@@ -333,9 +349,12 @@ impl Runtime {
                         // A loading or inaccessible app remains native. It can
                         // neither be promoted nor later verify a new conversion.
                         before_native.insert(*window);
-                        native_processes.insert(window.process);
+                        let zen = selection.browser_kind == BrowserKind::Zen;
+                        if !zen {
+                            native_processes.insert((window.process, window.process_created));
+                        }
                         let foreground = unsafe { GetForegroundWindow() } as usize == window.handle;
-                        if !foreground && pending.is_none() {
+                        if !foreground && pending.is_none() && !zen {
                             continue;
                         }
                         if let Ok(evidence) = automation.inspect(window.handle, true)
@@ -343,6 +362,21 @@ impl Runtime {
                                 .page
                                 .filter(|page| routing::page_key(page).is_some())
                         {
+                            // Zen's mirrored previews must never count as evidence of an
+                            // app process. Require a live matching document and address.
+                            if zen {
+                                if !evidence
+                                    .address
+                                    .as_deref()
+                                    .is_some_and(|url| routing::same_page(url, &page))
+                                    || !window_access::matches(*window, &worker_executable)
+                                    || !window_access::app_id(window.handle)
+                                        .is_some_and(|id| id.eq_ignore_ascii_case(&app.id))
+                                {
+                                    continue;
+                                }
+                                native_processes.insert((window.process, window.process_created));
+                            }
                             if foreground
                                 && window_access::matches(*window, &worker_executable)
                                 && unsafe { GetForegroundWindow() } as usize == window.handle
@@ -360,7 +394,9 @@ impl Runtime {
                             natives.push((*window, page));
                         }
                     }
-                    ordinary.retain(|window| native_processes.contains(&window.process));
+                    ordinary.retain(|window| {
+                        native_processes.contains(&(window.process, window.process_created))
+                    });
                     if let Ok(mut arm) = state.arm.lock()
                         && arm.as_ref().is_some_and(|intent| tick() >= intent.deadline)
                     {
@@ -431,21 +467,22 @@ impl Runtime {
                             };
                             // Cosmetic minimisation requires a genuine recent middle click,
                             // a newly-seen foreground window and the same verified process.
-                            let should_minimise = state.arm.lock().ok().is_some_and(|mut arm| {
-                                if arm.as_ref().is_some_and(|intent| tick() > intent.deadline) {
-                                    *arm = None;
-                                }
-                                let eligible = arm.as_ref().is_some_and(|intent| {
-                                    intent.process == window.process
-                                        && !intent.baseline.contains(window)
-                                        && unsafe { GetForegroundWindow() } as usize
-                                            == window.handle
+                            let should_minimise = selection.browser_kind == BrowserKind::Firefox
+                                && state.arm.lock().ok().is_some_and(|mut arm| {
+                                    if arm.as_ref().is_some_and(|intent| tick() > intent.deadline) {
+                                        *arm = None;
+                                    }
+                                    let eligible = arm.as_ref().is_some_and(|intent| {
+                                        intent.process == window.process
+                                            && !intent.baseline.contains(window)
+                                            && unsafe { GetForegroundWindow() } as usize
+                                                == window.handle
+                                    });
+                                    if eligible {
+                                        *arm = None
+                                    };
+                                    eligible
                                 });
-                                if eligible {
-                                    *arm = None
-                                };
-                                eligible
-                            });
                             if should_minimise
                                 && window_access::ordinary_firefox(*window, &worker_executable)
                                 && let Ok(mut tracked) = state.minimised.lock()
@@ -518,8 +555,8 @@ impl Runtime {
         let (started, ready) = mpsc::sync_channel(1);
         let hook_shared = shared.clone();
         let hooks = thread::Builder::new()
-            .name("Firefox shortcuts".into())
-            .spawn(move || pump_hooks(hook_shared, sender, started))
+            .name("Gecko shortcuts".into())
+            .spawn(move || pump_hooks(hook_shared, sender, started, observe_mouse))
             .map_err(|_| {
                 shared.stop.store(true, Ordering::Release);
                 RouterError::RoutingUnavailable
@@ -614,7 +651,12 @@ impl Drop for Runtime {
         let _ = self.stop();
     }
 }
-fn pump_hooks(shared: Arc<Shared>, sender: SyncSender<()>, started: SyncSender<bool>) {
+fn pump_hooks(
+    shared: Arc<Shared>,
+    sender: SyncSender<()>,
+    started: SyncSender<bool>,
+    observe_mouse: bool,
+) {
     let Ok(mut global) = HOOK.lock() else {
         return;
     };
@@ -634,7 +676,11 @@ fn pump_hooks(shared: Arc<Shared>, sender: SyncSender<()>, started: SyncSender<b
         *global = None;
         return;
     }
-    let mouse = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0) };
+    let mouse = if observe_mouse {
+        unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0) }
+    } else {
+        std::ptr::null_mut()
+    };
     shared.keyboard.store(true, Ordering::Release);
     shared.mouse.store(!mouse.is_null(), Ordering::Release);
     drop(global);

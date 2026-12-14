@@ -3,12 +3,12 @@ fn main() {
     std::panic::set_hook(Box::new(|_| eprintln!("Isolated browser check failed.")));
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 1 {
-        eprintln!("Usage: router-smoke <Firefox|Zen|Chrome|Edge|Brave>");
+        eprintln!("Usage: router-smoke <Firefox|Zen|Chrome|Edge|Brave|Vivaldi|Opera|\"Opera GX\">");
         std::process::exit(2)
     };
     let Some(kind) = BrowserKind::ALL
         .into_iter()
-        .find(|kind| kind.name() == args[0] && *kind != BrowserKind::Opera)
+        .find(|kind| kind.name() == args[0])
     else {
         eprintln!("Unsupported smoke-test browser.");
         std::process::exit(2)

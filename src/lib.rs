@@ -26,6 +26,7 @@ pub mod sponsorblock;
 pub mod startup;
 pub mod store;
 pub mod tray;
+mod tray_menu;
 pub mod waveform;
 pub mod window_access;
 
@@ -80,7 +81,7 @@ impl RouterError {
             }
             Self::WindowsFailure => "A required Windows operation failed.",
             Self::NativeRegistrationInvalid => {
-                "The native YouTube app registration or shortcut is missing, ambiguous or no longer matches this browser/profile. Open YouTube in an ordinary Firefox window, use Add tab to taskbar, then refresh settings. No registration was changed."
+                "The native YouTube app registration or shortcut is missing, ambiguous or no longer matches this browser/profile. Open YouTube in Firefox or a dedicated Zen routing profile, use Add tab to taskbar, then refresh settings. No registration was changed."
             }
             Self::RoutingUnavailable => {
                 "Native routing could not be started or validated. No browser shortcut has been intercepted and the selection was not changed."

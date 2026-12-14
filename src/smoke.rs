@@ -221,7 +221,7 @@ pub fn run(kind: BrowserKind) -> SmokeReport {
         report.status = "NotInstalled";
         return report;
     };
-    if candidates.len() != 1 || kind == BrowserKind::Opera {
+    if candidates.len() != 1 {
         report.failure = Some("UnsupportedOrAmbiguousInstallation");
         return report;
     };
@@ -296,7 +296,7 @@ pub fn run(kind: BrowserKind) -> SmokeReport {
                 if let Ok(evidence) = automation.inspect_launch(window.handle, kind.gecko()) {
                     report.expected_origin = evidence.expected_origin;
                     report.origin_evidence = Some(evidence);
-                    if report.expected_origin && !kind.gecko() {
+                    if report.expected_origin && kind.app_window() {
                         report.app_chrome = automation.app_chrome(window.handle).ok();
                     }
                 }
@@ -309,7 +309,7 @@ pub fn run(kind: BrowserKind) -> SmokeReport {
                 };
                 if report.expected_origin
                     && report.profile_initialised
-                    && (kind.gecko() || report.app_chrome == Some(true))
+                    && (!kind.app_window() || report.app_chrome == Some(true))
                 {
                     report.status = "Passed";
                     return Ok(());

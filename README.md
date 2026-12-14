@@ -2,7 +2,11 @@
 lang: en-GB
 ---
 
-# YouTube Router
+<p align="center">
+  <img src="assets/branding/07d-rounded/a.svg" alt="YouTube Router logo" width="128" height="128">
+</p>
+
+<h1 align="center">YouTube Router</h1>
 
 Open YouTube in a dedicated Windows window using a browser and profile of your
 choice. Save multiple setups, open them from the tray and create shortcuts
@@ -25,19 +29,24 @@ before switching. You can link the same browser profile without copying it.
 ## Implemented
 
 - Native Win32 notification-area icon and a bundled, offline WebView2 setup
-  wizard: coloured choice cards, restrained transitions, keyboard navigation,
-  reduced-motion support and DPI-aware sizing. Advanced controls stay separate.
-- Read-only discovery of recognised Firefox, Zen, Chrome, Edge and Brave
-  installations and existing profiles. Opera is discovery-only.
+  wizard: Browser → Profile → Add-ons. It supports keyboard navigation,
+  reduced motion and DPI-aware sizing. Setup uses locally installed YouTube Sans
+  or bundled Roboto (Latin variable, @fontsource-variable/roboto 5.3.1,
+  [SIL Open Font License](assets/onboarding/Roboto-OFL.txt)).
+- Read-only discovery of Firefox, Zen, Chrome, Edge, Brave, Vivaldi, Opera
+  and Opera GX installations. If Firefox and Zen are both installed,
+  choose Zen under **Other Firefox-based browsers** beneath Firefox. Zen keeps
+  its own profiles. Routing is opt-in and experimental. If Firefox is
+  absent, Zen appears directly in the browser list. Only detected browsers appear.
 - Explicit first-run browser/profile selection; setup remembers its progress.
   After completing setup, desktop launches open YouTube in that saved profile.
   Relaunching the same running executable activates setup or opens YouTube,
   without creating a second router instance.
-- **Create a fresh profile** is available on first run and in setup settings.
+- **New profile** is available on first run and in setup settings.
   It creates an isolated, router-owned profile with no copied cookies, passwords,
   browser settings, extensions or userscripts. Normal YouTube/Google account
   sign-in remains available in the browser; the router never handles credentials.
-- Independent, optional Yes/Not now setup screens explain Tampermonkey, Master
+- Optional setup screens explain Tampermonkey, Master
   Suite and SponsorBlock, show their sources and start browser-owned installation
   flows in the saved profile. Each can be skipped. There are no silent installs,
   enterprise-policy changes or credential storage. Opening an installation page
@@ -45,7 +54,7 @@ before switching. You can link the same browser profile without copying it.
   from bounded local metadata; manual confirmation is labelled separately.
   Suite installation always requires user confirmation.
 - SponsorBlock setup offers a balanced recommended preset, a separate more
-  aggressive current-style preset and manual import instructions. These fixed
+  aggressive **Skip more segments** preset and manual import instructions. These fixed
   partial templates contain skipping/display preferences only:
   no user IDs, channel lists, statistics, private servers or profile data.
   Copying it replaces the clipboard only on explicit request. Importing remains
@@ -58,17 +67,17 @@ before switching. You can link the same browser profile without copying it.
   SponsorBlock installation, where segment data exists. Existing custom colours
   and visibility preferences are preserved; chapter/full-video labels use
   SponsorBlock's separate presentation rather than normal coloured segments.
-- Profile-specific launch requests: ordinary Firefox/Zen windows or
-  Chromium app-style windows, opening only `https://www.youtube.com/`.
+- Profile-specific launch requests: regular windows for Firefox, Zen, Opera and
+  Opera GX, or app-style windows for Chrome, Edge, Brave and Vivaldi, opening only `https://www.youtube.com/`.
 - Optional native Firefox/Zen launching, requiring an existing YouTube app
   registration and matching browser-created shortcut in the chosen profile.
   Registration and shortcut targets are checked read-only; neither is repaired
   or created automatically. Native mode must be explicitly selected.
-- Firefox-only native routing: stable browser-chrome/document checks,
+- Native routing (Firefox and opt-in Zen WIP): stable browser-chrome/document checks,
   process/window identity checks, at-most-once conversion, verification of the
   resulting app window and restoration of staging windows minimised by this
   router. Hidden or ambiguous windows are never forcibly shown.
-- Scoped Ctrl+T/Ctrl+N for a recently verified foreground native Firefox window.
+- Scoped Ctrl+T/Ctrl+N for a recently verified foreground native app window.
   Hooks use bounded cached state; browser/COM/filesystem work stays off the input
   callback. Ctrl+R, Ctrl+Shift+R and F5 remain browser-owned.
 - Profile-specific tray extension settings for Firefox/Zen. Active standalone
@@ -83,7 +92,7 @@ before switching. You can link the same browser profile without copying it.
   filtering, renaming, default selection and per-profile launch commands use
   bounded opaque identifiers, not paths or browser arguments from the web view.
   The manager is temporary UI state: Back returns to the wizard without resetting
-  its saved progress. New setup / Run setup again starts a new wizard journal
+  its saved progress. **New setup** starts a new wizard journal
   without deleting the registry's other profiles.
 - Separate confirmed actions remove saved setups or move router-owned profile
   data to recovery storage. Linked profile data cannot be removed. All windows
@@ -104,10 +113,21 @@ installations outside the recognised environment roots are not supported yet.
 
 ## Limits and verification
 
-Zen native launching is separate from routing: automatic conversion and input
-hooks remain disabled because synchronised tab ownership is not verified.
+Zen routing is **WIP**. Regular and linked Zen profiles are launch-only.
+The dedicated preset disables [window sync](https://docs.zen-browser.app/user-manual/window-sync)
+in the new profile. The Router checks saved preferences, not live browser state.
+Zen updates, policies or changes at runtime may affect compatibility. Native
+tab conversion and shortcut handling still need live verification on Zen.
 Chrome/Edge remain app-style launchers without Firefox-style conversion or
-shortcut interception. Brave is experimental; Opera launching stays disabled.
+shortcut interception.
+
+**WIP** marks Brave, Vivaldi, Opera and Opera GX. Their launch plans and
+wizard flows have automated coverage, but live browser behaviour, profile
+isolation and add-on installation still need validation. Opera and Opera GX
+use separate Router-created data directories and request regular windows
+without app mode. Personal Opera profiles and GX side profiles aren't offered.
+Check the active profile before signing in or adding extensions.
+
 Automatic interception of extension popup Options buttons, profile copying and
 extension migration are not implemented. Use the explicit
 tray settings commands instead. Hard-refresh interception is deliberately absent.
@@ -124,11 +144,11 @@ playback bugs. Startup is opt-in for new installations. No system service is ins
 2. Choose an installed browser, then explicitly choose a fresh profile or an
    existing profile. **Create profile** / **Use this profile** saves the choice;
    there is no separate Save button. Existing profiles are never copied.
-3. Choose
-   **Yes, add Tampermonkey** or **Not now**, then make the same optional choice
-   for Master Suite and SponsorBlock. Browser-owned installation approval is still required.
-   Return to the wizard to check or confirm installation; neither page opening
-   nor a download is treated as successful installation.
+3. Choose **Skip all add-ons** to go straight to the summary. Otherwise, add
+   Tampermonkey for Master Suite or choose **Not now** to go to SponsorBlock.
+   Approve installations in your browser, then return to check or confirm them.
+   Chromium-based browsers use manual confirmation. Opening a store page or
+   downloading a script never counts as installing it.
 4. Choose **Open YouTube**, then sign into YouTube normally if wanted. Launching
    a real browser can change focus and update the selected browser profile.
 5. Later desktop launches open YouTube directly. Use tray **Setup and settings…**
@@ -144,7 +164,7 @@ used. If WebView2 cannot start, setup reports the error; it does not
 silently present the old troubleshooting panel as onboarding.
 
 For native Firefox mode, link the profile containing the existing YouTube app.
-Refresh the browser list, select **Native YouTube app (Firefox routing; Zen launch-only)**,
+Refresh the browser list, select **Native YouTube app**,
 then save.
 The checkbox is unavailable without a unique valid registration and matching
 shortcut. Setup never chooses an existing app/profile automatically.
@@ -158,8 +178,9 @@ not see sign-ins or extensions from a different profile in a newly created one.
 Chromium setup opens an ordinary window in the same profile rather than adding
 setup tabs to the app-style YouTube window.
 
-Tampermonkey setup uses the official Mozilla, Chrome or Microsoft Edge store as
-appropriate. Master Suite setup opens the latest released GitHub `.user.js`
+Tampermonkey setup uses Mozilla Add-ons, Chrome Web Store, Microsoft Edge
+Add-ons or Opera Add-ons. SponsorBlock uses the Chrome Web Store for Vivaldi,
+Opera and Opera GX. Master Suite setup opens the latest released GitHub `.user.js`
 asset, not a development copy from `main`. The public repository does not require
 GitHub sign-in. A browser download can require manual import into Tampermonkey.
 If installation does not appear, return to the optional setup button after
@@ -209,6 +230,11 @@ interrupted wizard retains its original progress; it is not treated as completed
 by a default change. If its selected profile has changed, start setup again
 explicitly rather than assuming that its earlier approvals apply elsewhere.
 
+### Tray menu
+
+The tray, profile, extension and audio menus use a dark palette and the Windows
+menu font. High contrast keeps the standard Windows menus.
+
 ### Shortcuts, Windows startup and taskbar limits
 
 **Create desktop and Start shortcuts** creates app-owned launch links for that
@@ -225,7 +251,33 @@ rewrite browser-created app registrations, native YouTube shortcuts or existing
 pins. Creating a profile shortcut therefore does not promise a separately grouped
 or permanently pinned YouTube browser window.
 
-### Fresh Zen appearance only
+If your default is a registered Firefox or Zen YouTube app, run
+`.\dist\router-audit.exe --prepare-taskbar-shortcut` from the project folder.
+Pin the **YouTube Router** shortcut at the printed location in place of the
+ordinary Router pin. It launches the router but uses that YouTube app’s
+taskbar ID, so Windows can group its windows under the Router icon. The command
+leaves the original browser shortcut and your pins alone. If you switch to a
+different default, unpin this shortcut and use the ordinary launcher instead.
+
+### Zen routing (WIP)
+
+1. Choose Zen and **New profile with routing · WIP**. Only this choice adds
+   `browser.taskbarTabs.enabled=true` and `zen.window-sync.enabled=false` to
+   the new profile. The ordinary **New profile** option keeps Zen’s defaults.
+2. Finish setup. On the YouTube homepage in that profile, use Zen’s
+   **Add tab to taskbar** action if available. Check for any existing
+   browser shortcut before confirming. The Router never registers the app for you.
+3. From the tray open **Advanced troubleshooting…** → **Refresh browsers**.
+   Confirm the profile, tick **Native YouTube app with Zen routing (WIP)**,
+   then **Save selection**. If only launch mode appears, close the new
+   profile normally so Zen saves its preferences, then refresh. If the action or
+   registration is missing, keep using an ordinary window.
+
+The worker rechecks Router ownership, the original preset, saved preferences
+and native registration. It only considers ordinary windows from the same
+process as the registered app. Zen skips the Firefox middle-click minimisation.
+
+### Fresh Zen appearance
 
 New router-owned Zen profiles receive an app-authored **Black compact** preset:
 dark browser chrome, zero content separation and Compact Mode hiding the side-tab
@@ -366,6 +418,10 @@ Run one browser at a time from the project directory:
 .\dist\router-smoke.exe Zen
 .\dist\router-smoke.exe Chrome
 .\dist\router-smoke.exe Edge
+.\dist\router-smoke.exe Brave
+.\dist\router-smoke.exe Vivaldi
+.\dist\router-smoke.exe Opera
+.\dist\router-smoke.exe "Opera GX"
 ```
 
 These commands open visible windows and may take focus. Each creates a random,
@@ -378,8 +434,10 @@ setup remains browser-owned.
 The check verifies process ownership, profile initialisation and a YouTube or
 YouTube-consent document. Ordinary Gecko launching can use a uniquely visible
 document plus its browser-chrome address bar if the document URL is unavailable;
-native routing cannot use that fallback. Chromium requires one matching outer
-document and no visible omnibox, allowing an additional Edge-owned web surface.
+native routing cannot use that fallback. Chromium checks require a matching outer
+document. App-style launches additionally require no visible omnibox, allowing
+an additional Edge-owned web surface. Opera's regular windows do not need to
+hide the address bar.
 These are launch checks, not video-playback, sign-in or extension-install tests.
 
 Only retained owned-process handles/windows can be closed. Profile deletion

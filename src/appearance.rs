@@ -35,6 +35,15 @@ user_pref(\"zen.view.compact.hide-toolbar\", false);\n\
 user_pref(\"zen.view.window.scheme\", 0);\n\
 user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", true);\n";
 
+// Opt-in only. Zen 1.26b ships the Gecko taskbar action disabled and
+// otherwise mirrors ordinary tabs between windows in the same profile.
+const ZEN_ROUTING: &str = "user_pref(\"browser.taskbarTabs.enabled\", true);\n\
+user_pref(\"zen.window-sync.enabled\", false);\n";
+
+pub(crate) fn zen_routing_preferences() -> String {
+    [ZEN_PREFERENCES, ZEN_ROUTING].concat()
+}
+
 // CSS is deliberately colour-only. Zen owns toolbar hiding via its Compact
 // Mode preferences; hiding chrome containers can also hide window controls.
 const ZEN_CHROME: &str = "/* YouTube Router Rust Black Compact. Language: en-GB.\n\
@@ -65,7 +74,7 @@ fn create_file(path: &Path, content: &str) -> Result<()> {
 
 /// Called only while creating a new, still-empty router-owned Zen profile.
 /// Refuses any initialised profile; it never replaces prefs.js/user.js/CSS.
-pub(crate) fn create_fresh_zen_preset(directory: &Path) -> Result<()> {
+pub(crate) fn create_fresh_zen_preset(directory: &Path, routing: bool) -> Result<()> {
     paths::no_redirected_ancestors(directory)?;
     if !directory.is_dir()
         || fs::read_dir(directory)
@@ -79,7 +88,11 @@ pub(crate) fn create_fresh_zen_preset(directory: &Path) -> Result<()> {
     fs::create_dir(&chrome).map_err(|_| RouterError::StorageUnavailable)?;
     paths::no_redirected_ancestors(&chrome)?;
     create_file(&chrome.join("userChrome.css"), ZEN_CHROME)?;
-    create_file(&directory.join("user.js"), ZEN_PREFERENCES)
+    if routing {
+        create_file(&directory.join("user.js"), &zen_routing_preferences())
+    } else {
+        create_file(&directory.join("user.js"), ZEN_PREFERENCES)
+    }
 }
 
 #[cfg(test)]
@@ -103,7 +116,7 @@ mod tests {
     #[test]
     fn fresh_preset_contains_only_the_reviewed_appearance_preferences() {
         let fixture = crate::test_support::FixtureDirectory::new();
-        create_fresh_zen_preset(&fixture.0).unwrap();
+        create_fresh_zen_preset(&fixture.0, false).unwrap();
         assert_eq!(
             fs::read_to_string(fixture.0.join("user.js")).unwrap(),
             ZEN_PREFERENCES
@@ -133,7 +146,7 @@ mod tests {
             ]
         );
         assert!(!ZEN_CHROME.contains("display: none"));
-        assert!(create_fresh_zen_preset(&fixture.0).is_err());
+        assert!(create_fresh_zen_preset(&fixture.0, false).is_err());
         fs::remove_file(fixture.0.join("chrome/userChrome.css")).unwrap();
         fs::remove_dir(fixture.0.join("chrome")).unwrap();
         fs::remove_file(fixture.0.join("user.js")).unwrap();
@@ -143,7 +156,7 @@ mod tests {
     fn initialised_or_existing_profiles_are_never_modified() {
         let fixture = crate::test_support::FixtureDirectory::new();
         fs::write(fixture.0.join("prefs.js"), b"existing settings").unwrap();
-        assert!(create_fresh_zen_preset(&fixture.0).is_err());
+        assert!(create_fresh_zen_preset(&fixture.0, false).is_err());
         assert_eq!(
             fs::read(fixture.0.join("prefs.js")).unwrap(),
             b"existing settings"

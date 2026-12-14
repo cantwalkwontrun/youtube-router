@@ -27,10 +27,10 @@ fn snapshot(stage: &str) -> Value {
     json!({
         "stage":stage,
         "browsers":[
-            {"id":"b0","name":"Firefox","description":"A separate YouTube window. Native-app routing is available later in advanced settings.","experimental":false},
-            {"id":"b1","name":"Zen","description":"A separate YouTube window. Automatic tab routing is not supported.","experimental":false},
-            {"id":"b2","name":"Chrome","description":"An app-style YouTube window. No automatic tab routing or keyboard interception.","experimental":false},
-            {"id":"b3","name":"Edge","description":"An app-style YouTube window. No automatic tab routing or keyboard interception.","experimental":false}
+            {"id":"b0","name":"Firefox","description":"Optional native app routing","experimental":false},
+            {"id":"b1","name":"Zen","description":"Optional app routing (WIP)","experimental":false},
+            {"id":"b2","name":"Chrome","description":"App window, no tab routing","experimental":false},
+            {"id":"b3","name":"Edge","description":"App window, no tab routing","experimental":false}
         ],
         "profiles":[{"id":"p0","name":"YouTube profile"}],
         "selectedBrowser":"b0", "profileMode":"fresh", "selectedProfile":"p0", "browserName":"Firefox",
@@ -39,7 +39,7 @@ fn snapshot(stage: &str) -> Value {
         "sponsorblock":if stage == "ready" { "confirmed" } else { "notStarted" },
         "sponsorblockTemplateAvailable":true, "sponsorblockTemplateCopied":false,
         "sponsorblockRecommendedSettingsCopied":false,
-        "error":null, "completed":stage == "ready", "canBack":stage != "ready" && stage != "welcome"
+        "error":null, "completed":stage == "ready", "canBack":stage != "ready" && stage != "browser"
     })
 }
 
@@ -146,7 +146,7 @@ pub fn run() -> Result<(), String> {
         FixtureWindow(window)
     };
     let result: Result<(), String> = (|| {
-        let mut host = WizardHost::fixture(parent.0, snapshot("welcome"), cache.clone())?;
+        let mut host = WizardHost::fixture(parent.0, snapshot("browser"), cache.clone())?;
         let deadline = Instant::now() + Duration::from_secs(15);
         while !host.is_ready() && Instant::now() < deadline {
             pump(&mut host);
@@ -155,7 +155,6 @@ pub fn run() -> Result<(), String> {
             return Err("The native renderer did not complete its local IPC handshake.".into());
         }
         for stage in [
-            "welcome",
             "browser",
             "profile",
             "tampermonkey",
@@ -185,7 +184,7 @@ pub fn run() -> Result<(), String> {
     result?;
     println!(
         "{}",
-        json!({"language":"en-GB","nativeRenderer":true,"ipcHandshake":true,"screensCaptured":7,"foregroundUnchanged":true,"browserLaunches":false,"profileWrites":false,"personalSettingsRead":false,"inputHooks":false})
+        json!({"language":"en-GB","nativeRenderer":true,"ipcHandshake":true,"screensCaptured":6,"foregroundUnchanged":true,"browserLaunches":false,"profileWrites":false,"personalSettingsRead":false,"inputHooks":false})
     );
     Ok(())
 }

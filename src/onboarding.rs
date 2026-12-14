@@ -30,7 +30,7 @@ const RECOVERY: &str = "Setup could not read its saved information. Nothing has 
 #[serde(rename_all = "camelCase")]
 pub enum Stage {
     #[default]
-    Welcome,
+    #[serde(alias = "welcome")]
     Browser,
     Profile,
     Tampermonkey,
@@ -46,6 +46,7 @@ pub enum Stage {
 #[serde(rename_all = "camelCase")]
 pub enum ProfileMode {
     Fresh,
+    ZenRouting,
     Existing,
 }
 
@@ -112,6 +113,7 @@ pub enum Command {
     CheckTampermonkey,
     ConfirmTampermonkey,
     SkipTampermonkey,
+    SkipAddons,
     OpenSuite,
     ConfirmSuite,
     SkipSuite,
@@ -246,6 +248,8 @@ pub struct Snapshot {
     pub sponsorblock_recommended_settings_copied: bool,
     pub error: Option<String>,
     pub completed: bool,
+    pub storage_blocked: bool,
+    pub fresh_prepared: bool,
     pub can_back: bool,
     pub managed_profiles: Vec<crate::profile_management::ManagedProfile>,
     pub manager_error: Option<String>,
@@ -329,7 +333,7 @@ trait Backend {
         catalog: &[BrowserInstallation],
     ) -> Result<()>;
     fn owned(&self, kind: BrowserKind) -> Vec<BrowserProfile>;
-    fn create_blank(&self, kind: BrowserKind) -> Result<BrowserProfile>;
+    fn create_blank(&self, kind: BrowserKind, mode: ProfileMode) -> Result<BrowserProfile>;
     fn open(&self, selection: &BrowserSelection, action: SetupAction) -> Result<()>;
     fn detect_tampermonkey(&self, selection: &BrowserSelection) -> Detection;
     fn detect_sponsorblock(&self, selection: &BrowserSelection) -> Detection;
@@ -410,8 +414,14 @@ impl Backend for SystemBackend {
     fn owned(&self, kind: BrowserKind) -> Vec<BrowserProfile> {
         owned_profiles::discover(kind, &self.roots)
     }
-    fn create_blank(&self, kind: BrowserKind) -> Result<BrowserProfile> {
-        owned_profiles::create_blank(kind, &self.roots)
+    fn create_blank(&self, kind: BrowserKind, mode: ProfileMode) -> Result<BrowserProfile> {
+        match mode {
+            ProfileMode::ZenRouting if kind == BrowserKind::Zen => {
+                owned_profiles::create_routing_zen(&self.roots)
+            }
+            ProfileMode::Fresh => owned_profiles::create_blank(kind, &self.roots),
+            _ => Err(RouterError::InvalidSelection),
+        }
     }
     fn open(&self, selection: &BrowserSelection, action: SetupAction) -> Result<()> {
         launch::launch_setup(selection, &self.roots, action)
@@ -617,12 +627,7 @@ impl Controller {
     }
 
     fn with_backend(backend: Box<dyn Backend>) -> Self {
-        let catalog = backend
-            .catalog()
-            .into_iter()
-            .filter(|browser| browser.kind != BrowserKind::Opera)
-            .take(64)
-            .collect();
+        let catalog = backend.catalog().into_iter().take(64).collect();
         let mut controller = Self {
             backend,
             catalog,
@@ -654,6 +659,14 @@ impl Controller {
         };
         self.blocked_storage = false;
         self.progress = record.unwrap_or_else(Progress::initial);
+        // Older versions stopped on an unusable script installer after the
+        // user skipped its prerequisite. Resume at the independent extension.
+        if self.progress.stage == Stage::Suite
+            && self.progress.tampermonkey == TampermonkeyState::Skipped
+        {
+            self.progress.suite = SuiteState::Skipped;
+            self.progress.stage = Stage::SponsorBlock;
+        }
         self.profile_mode = self.progress.profile_mode;
         self.selected_browser = self.progress.browser.as_ref().and_then(|reference| {
             self.catalog.iter().position(|browser| {
@@ -742,16 +755,28 @@ impl Controller {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let browsers = self.catalog.iter().enumerate().map(|(index, browser)| {
-            let description = match browser.kind {
-                BrowserKind::Firefox => "A separate YouTube window. Native-app routing is available later in advanced settings.",
-                BrowserKind::Zen => "A separate YouTube window. Automatic tab routing is not supported.",
-                BrowserKind::Chrome | BrowserKind::Edge => "An app-style YouTube window. No automatic tab routing or keyboard interception.",
-                BrowserKind::Brave => "Experimental app-style window. No automatic tab routing or keyboard interception.",
-                BrowserKind::Opera => "Not supported.",
-            };
-            BrowserChoice { id: format!("b{index}"), name: browser.kind.name().into(), description: description.into(), experimental: browser.kind == BrowserKind::Brave }
-        }).collect();
+        let browsers = self
+            .catalog
+            .iter()
+            .enumerate()
+            .map(|(index, browser)| {
+                let description = match browser.kind {
+                    BrowserKind::Firefox => "Optional native app routing",
+                    BrowserKind::Zen => "Optional app routing (WIP)",
+                    BrowserKind::Chrome | BrowserKind::Edge => "App window, no tab routing",
+                    BrowserKind::Brave | BrowserKind::Vivaldi => "App window, no tab routing",
+                    BrowserKind::Opera | BrowserKind::OperaGx => {
+                        "Regular window, Router profiles only"
+                    }
+                };
+                BrowserChoice {
+                    id: format!("b{index}"),
+                    name: browser.kind.name().into(),
+                    description: description.into(),
+                    experimental: browser.kind.experimental(),
+                }
+            })
+            .collect();
         let browser = self
             .selected_browser
             .and_then(|index| self.catalog.get(index));
@@ -789,14 +814,17 @@ impl Controller {
             sponsorblock_recommended_settings_copied: self.sponsorblock_recommended_settings_copied,
             error: self.error.clone(),
             completed: self.progress.completed,
+            storage_blocked: self.blocked_storage,
+            fresh_prepared: self.progress.profile_mode == self.profile_mode
+                && matches!(
+                    self.profile_mode,
+                    Some(ProfileMode::Fresh | ProfileMode::ZenRouting)
+                )
+                && self.progress.selection.is_some(),
             can_back: self.manager_open
                 || matches!(
                     self.progress.stage,
-                    Stage::Browser
-                        | Stage::Profile
-                        | Stage::Tampermonkey
-                        | Stage::Suite
-                        | Stage::SponsorBlock
+                    Stage::Profile | Stage::Tampermonkey | Stage::Suite | Stage::SponsorBlock
                 )
                 || (self.progress.stage == Stage::Ready && !self.progress.completed),
             managed_profiles: if self.manager_open {
@@ -860,18 +888,23 @@ impl Controller {
         }
         self.error = None;
         if matches!(command, Command::Retry) {
-            self.catalog = self
-                .backend
-                .catalog()
-                .into_iter()
-                .filter(|browser| browser.kind != BrowserKind::Opera)
-                .take(64)
-                .collect();
+            self.catalog = self.backend.catalog().into_iter().take(64).collect();
             self.restore();
             return Outcome::None;
         }
         if self.blocked_storage {
             self.error = Some(RECOVERY.into());
+            return Outcome::None;
+        }
+        if matches!(
+            self.progress.stage,
+            Stage::Tampermonkey | Stage::Suite | Stage::SponsorBlock
+        ) && !matches!(command, Command::Back | Command::Restart)
+            && !self.selection_current()
+        {
+            self.report_error(
+                "The profile changed. Go back to Profile and select it again.".into(),
+            );
             return Outcome::None;
         }
         match command {
@@ -904,6 +937,13 @@ impl Controller {
                 }
             }
             Command::SelectProfileMode { mode } if self.progress.stage == Stage::Profile => {
+                if mode == ProfileMode::ZenRouting
+                    && !self
+                        .selected_browser
+                        .is_some_and(|index| self.catalog[index].kind == BrowserKind::Zen)
+                {
+                    return self.reject();
+                }
                 self.profile_mode = Some(mode);
             }
             Command::SelectProfile { id }
@@ -942,8 +982,15 @@ impl Controller {
             Command::SkipTampermonkey if self.progress.stage == Stage::Tampermonkey => {
                 let mut record = self.progress.clone();
                 record.tampermonkey = TampermonkeyState::Skipped;
-                record.suite = SuiteState::NotStarted;
-                record.stage = Stage::Suite;
+                record.suite = SuiteState::Skipped;
+                self.enter_sponsorblock(record);
+            }
+            Command::SkipAddons if self.progress.stage == Stage::Tampermonkey => {
+                let mut record = self.progress.clone();
+                record.tampermonkey = TampermonkeyState::Skipped;
+                record.suite = SuiteState::Skipped;
+                record.sponsorblock = SponsorBlockState::Skipped;
+                record.stage = Stage::Ready;
                 self.persist(record);
             }
             Command::OpenSuite
@@ -990,21 +1037,21 @@ impl Controller {
                 self.persist(record);
             }
             Command::CopySponsorBlockSettings if self.progress.stage == Stage::SponsorBlock => {
-                if self.sponsorblock_selection().is_some() {
-                    match self.backend.copy_sponsorblock_settings() {
-                        Ok(()) => self.sponsorblock_template_copied = true,
-                        Err(_) => self.report_error("The clipboard is unavailable. Nothing was copied. Close another clipboard operation, then try again.".into()),
-                    }
+                match self.backend.copy_sponsorblock_settings() {
+                    Ok(()) => self.sponsorblock_template_copied = true,
+                    Err(_) => self.report_error(
+                        "The clipboard is busy. Nothing was copied. Try again.".into(),
+                    ),
                 }
             }
             Command::CopySponsorBlockRecommendedSettings
                 if self.progress.stage == Stage::SponsorBlock =>
             {
-                if self.sponsorblock_selection().is_some() {
-                    match self.backend.copy_sponsorblock_recommended_settings() {
-                        Ok(()) => self.sponsorblock_recommended_settings_copied = true,
-                        Err(_) => self.report_error("The clipboard is unavailable. Nothing was copied. Close another clipboard operation, then try again.".into()),
-                    }
+                match self.backend.copy_sponsorblock_recommended_settings() {
+                    Ok(()) => self.sponsorblock_recommended_settings_copied = true,
+                    Err(_) => self.report_error(
+                        "The clipboard is busy. Nothing was copied. Try again.".into(),
+                    ),
                 }
             }
             Command::Finish if self.progress.stage == Stage::Ready => {
@@ -1150,7 +1197,6 @@ impl Controller {
     fn next(&mut self) {
         let mut record = self.progress.clone();
         match record.stage {
-            Stage::Welcome => record.stage = Stage::Browser,
             Stage::Browser => {
                 let Some(index) = self.selected_browser else {
                     self.report_error("Choose an installed browser to continue.".into());
@@ -1169,7 +1215,11 @@ impl Controller {
                     record.sponsorblock = SponsorBlockState::NotStarted;
                 }
                 record.browser = Some(reference);
-                record.profile_mode = self.profile_mode;
+                // A highlighted radio is not a committed profile change. Never
+                // relabel an existing selection as a freshly created profile.
+                if record.selection.is_none() && !record.creation_pending {
+                    record.profile_mode = self.profile_mode;
+                }
                 record.completed = false;
                 record.stage = Stage::Profile;
             }
@@ -1194,10 +1244,12 @@ impl Controller {
     fn back(&mut self) {
         let mut record = self.progress.clone();
         record.stage = match record.stage {
-            Stage::Browser => Stage::Welcome,
             Stage::Profile => Stage::Browser,
             Stage::Tampermonkey => Stage::Profile,
             Stage::Suite => Stage::Tampermonkey,
+            Stage::SponsorBlock if record.tampermonkey == TampermonkeyState::Skipped => {
+                Stage::Tampermonkey
+            }
             Stage::SponsorBlock => Stage::Suite,
             Stage::Ready if !record.completed => Stage::SponsorBlock,
             _ => {
@@ -1229,6 +1281,7 @@ impl Controller {
         // every mutation, even if another process changed them after opening setup.
         if self.backend.load_selection().is_err() {
             self.blocked_storage = true;
+            self.progress.stage = Stage::Recovery;
             self.report_error(RECOVERY.into());
             return;
         }
@@ -1242,7 +1295,7 @@ impl Controller {
                 return;
             };
             self.backend.selection_for(&self.catalog[index], profile)
-        } else if record.profile_mode == Some(ProfileMode::Fresh) && record.selection.is_some() {
+        } else if record.profile_mode == Some(mode) && record.selection.is_some() {
             Ok(record.selection.clone().unwrap())
         } else {
             if record.creation_pending {
@@ -1253,7 +1306,7 @@ impl Controller {
                 self.prepare_profile();
                 return;
             }
-            record.profile_mode = Some(ProfileMode::Fresh);
+            record.profile_mode = Some(mode);
             record.selection = None;
             record.creation_pending = true;
             record.creation_before = self
@@ -1266,7 +1319,7 @@ impl Controller {
             if !self.persist(record.clone()) {
                 return;
             }
-            match self.backend.create_blank(self.catalog[index].kind) {
+            match self.backend.create_blank(self.catalog[index].kind, mode) {
                 Ok(profile) => {
                     let selection = self.backend.selection_for(&self.catalog[index], &profile);
                     self.add_profile(index, profile);
@@ -1320,6 +1373,24 @@ impl Controller {
         self.persist(record);
     }
 
+    fn open_installer(
+        &mut self,
+        waiting: Progress,
+        selection: &BrowserSelection,
+        action: SetupAction,
+    ) {
+        let previous = self.progress.clone();
+        if self.persist(waiting)
+            && let Err(error) = self.backend.open(selection, action)
+        {
+            // The browser never opened. Offer the install action again instead
+            // of asking the user to confirm a page they could not have seen.
+            if self.persist(previous) {
+                self.report_error(error.message().into());
+            }
+        }
+    }
+
     fn open_tampermonkey(&mut self) {
         let Some(selection) = self.progress.selection.clone() else {
             self.reject();
@@ -1337,11 +1408,7 @@ impl Controller {
         record.suite = SuiteState::NotStarted;
         // Journal before opening an external browser-owned flow. Failure never
         // causes a claimed installation or a silent rerun on the next launch.
-        if self.persist(record)
-            && let Err(error) = self.backend.open(&selection, SetupAction::Tampermonkey)
-        {
-            self.report_error(error.message().into());
-        }
+        self.open_installer(record, &selection, SetupAction::Tampermonkey);
     }
 
     fn check_tampermonkey(&mut self) {
@@ -1371,11 +1438,7 @@ impl Controller {
         };
         let mut record = self.progress.clone();
         record.suite = SuiteState::Waiting;
-        if self.persist(record)
-            && let Err(error) = self.backend.open(&selection, SetupAction::MasterSuite)
-        {
-            self.report_error(error.message().into());
-        }
+        self.open_installer(record, &selection, SetupAction::MasterSuite);
     }
 
     fn enter_sponsorblock(&mut self, mut record: Progress) {
@@ -1391,7 +1454,7 @@ impl Controller {
     }
 
     fn open_sponsorblock(&mut self) {
-        let Some(selection) = self.sponsorblock_selection() else {
+        let Some(selection) = self.progress.selection.clone() else {
             return;
         };
         let mut record = self.progress.clone();
@@ -1402,15 +1465,11 @@ impl Controller {
         }
         record.sponsorblock = SponsorBlockState::Waiting;
         // Save intent before an external launch. This is not installation proof.
-        if self.persist(record)
-            && let Err(error) = self.backend.open(&selection, SetupAction::SponsorBlock)
-        {
-            self.report_error(error.message().into());
-        }
+        self.open_installer(record, &selection, SetupAction::SponsorBlock);
     }
 
     fn check_sponsorblock(&mut self) {
-        let Some(selection) = self.sponsorblock_selection() else {
+        let Some(selection) = self.progress.selection.clone() else {
             return;
         };
         let mut record = self.progress.clone();
@@ -1424,20 +1483,11 @@ impl Controller {
         self.persist(record);
     }
 
-    fn sponsorblock_selection(&mut self) -> Option<BrowserSelection> {
-        let selection = self.progress.selection.clone();
-        if selection.as_ref().is_some_and(|selection| {
+    fn selection_current(&self) -> bool {
+        self.progress.selection.as_ref().is_some_and(|selection| {
             self.backend.load_selection().ok().flatten().as_ref() == Some(selection)
                 && self.backend.validate(selection, &self.catalog).is_ok()
-        }) {
-            selection
-        } else {
-            self.report_error(
-                "The saved browser or profile has changed. Choose Change setup before continuing."
-                    .into(),
-            );
-            None
-        }
+        })
     }
 }
 
@@ -1496,8 +1546,16 @@ fn parse_progress(bytes: &[u8], roots: &KnownRoots) -> Result<Progress> {
         || matches!(record.stage, Stage::Recovery | Stage::Profiles)
         || record.creation_before.len() > 64
         || (record.completed && (record.stage != Stage::Ready || record.creation_pending))
+        || (record.profile_mode == Some(ProfileMode::ZenRouting)
+            && record
+                .browser
+                .as_ref()
+                .is_none_or(|browser| browser.kind != BrowserKind::Zen))
         || (record.creation_pending
-            && (record.profile_mode != Some(ProfileMode::Fresh) || record.selection.is_some()))
+            && (!matches!(
+                record.profile_mode,
+                Some(ProfileMode::Fresh | ProfileMode::ZenRouting)
+            ) || record.selection.is_some()))
     {
         return Err(RouterError::MetadataInvalid);
     }
@@ -1513,9 +1571,6 @@ fn parse_progress(bytes: &[u8], roots: &KnownRoots) -> Result<Progress> {
         }
     }
     if let Some(browser) = &record.browser {
-        if browser.kind == BrowserKind::Opera {
-            return Err(RouterError::UnsupportedBrowser);
-        }
         roots.decode(&browser.executable)?;
     }
     if let Some(selection) = &record.selection {
@@ -1804,8 +1859,12 @@ mod tests {
                 })
                 .unwrap_or_default()
         }
-        fn create_blank(&self, kind: BrowserKind) -> Result<BrowserProfile> {
+        fn create_blank(&self, kind: BrowserKind, mode: ProfileMode) -> Result<BrowserProfile> {
             let mut state = self.0.borrow_mut();
+            assert!(
+                mode == ProfileMode::Fresh
+                    || (mode == ProfileMode::ZenRouting && kind == BrowserKind::Zen)
+            );
             state.created += 1;
             let profile = fake_profile(kind, state.created);
             state
@@ -1975,7 +2034,6 @@ mod tests {
     }
 
     fn choose_browser(controller: &mut Controller) {
-        controller.dispatch(Command::Next);
         controller.dispatch(Command::SelectBrowser { id: "b0".into() });
         controller.dispatch(Command::Next);
         assert_eq!(controller.snapshot().stage, Stage::Profile);
@@ -1995,22 +2053,102 @@ mod tests {
         );
     }
 
+    #[test]
+    fn zen_routing_is_explicit_and_reuses_the_profile_on_resume() {
+        let backend = fake();
+        let mut firefox = controller(&backend);
+        choose_browser(&mut firefox);
+        firefox.dispatch(Command::SelectProfileMode {
+            mode: ProfileMode::ZenRouting,
+        });
+        assert_ne!(
+            firefox.snapshot().profile_mode,
+            Some(ProfileMode::ZenRouting)
+        );
+        assert_eq!(backend.0.borrow().created, 0);
+
+        let backend = fake();
+        {
+            let mut state = backend.0.borrow_mut();
+            state.catalog[0].kind = BrowserKind::Zen;
+            state.catalog[0].executable = PathBuf::from(r"C:\Fixtures\Programs\Zen\zen.exe");
+            state.catalog[0].profiles.clear();
+        }
+        let mut wizard = controller(&backend);
+        choose_browser(&mut wizard);
+        wizard.dispatch(Command::SelectProfileMode {
+            mode: ProfileMode::ZenRouting,
+        });
+        wizard.dispatch(Command::Next);
+        assert_eq!(wizard.snapshot().stage, Stage::Tampermonkey);
+        let initial = backend.0.borrow().saved.clone().unwrap();
+        assert_eq!(initial.browser_kind, BrowserKind::Zen);
+        assert!(initial.web_app_id.is_none());
+        let mut resumed = controller(&backend);
+        resumed.dispatch(Command::Back);
+        assert_eq!(
+            resumed.snapshot().profile_mode,
+            Some(ProfileMode::ZenRouting)
+        );
+        assert!(resumed.snapshot().fresh_prepared);
+        resumed.dispatch(Command::Next);
+        assert_eq!(backend.0.borrow().created, 1);
+        assert_eq!(backend.0.borrow().saved, Some(initial));
+    }
+
     fn choose_sponsorblock(controller: &mut Controller) {
         choose_fresh(controller);
         controller.dispatch(Command::SkipTampermonkey);
-        controller.dispatch(Command::SkipSuite);
         assert_eq!(controller.snapshot().stage, Stage::SponsorBlock);
     }
 
     #[test]
+    fn wip_browser_choices_survive_setup_and_resume_with_distinct_profiles() {
+        for kind in BrowserKind::ALL
+            .into_iter()
+            .filter(|kind| kind.experimental())
+        {
+            let backend = fake();
+            {
+                let mut state = backend.0.borrow_mut();
+                let browser = &mut state.catalog[2];
+                browser.kind = kind;
+                browser.executable = PathBuf::from(format!(
+                    r"C:\Fixtures\Programs\{}\{}",
+                    kind.name(),
+                    kind.executables()[0]
+                ));
+                browser.profiles.clear();
+            }
+            let mut wizard = controller(&backend);
+            assert_eq!(wizard.snapshot().browsers[2].name, kind.name());
+            assert!(wizard.snapshot().browsers[2].experimental);
+            wizard.dispatch(Command::SelectBrowser { id: "b2".into() });
+            wizard.dispatch(Command::Next);
+            wizard.dispatch(Command::SelectProfileMode {
+                mode: ProfileMode::Fresh,
+            });
+            wizard.dispatch(Command::Next);
+            wizard.dispatch(Command::SkipAddons);
+            let roots = backend.0.borrow().roots.clone();
+            let progress =
+                parse_progress(&serde_json::to_vec(&wizard.progress).unwrap(), &roots).unwrap();
+            assert_eq!(progress.selection.unwrap().browser_kind, kind);
+            let mut resumed = controller(&backend);
+            assert_eq!(resumed.snapshot().stage, Stage::Ready);
+            assert_eq!(resumed.dispatch(Command::Finish), Outcome::Finished);
+            assert_eq!(backend.0.borrow().created, 1);
+        }
+    }
+    #[test]
     fn first_run_is_read_only_until_explicit_continue_and_choices_are_required() {
         let backend = fake();
         let mut controller = controller(&backend);
-        assert_eq!(controller.snapshot().stage, Stage::Welcome);
+        assert_eq!(controller.snapshot().stage, Stage::Browser);
         assert!(backend.0.borrow().record.is_none());
         assert!(backend.0.borrow().saved.is_none());
-        assert_eq!(controller.snapshot().browsers.len(), 2); // Opera is never selectable.
-        controller.dispatch(Command::Next);
+        assert_eq!(controller.snapshot().browsers.len(), 3);
+        assert!(controller.snapshot().browsers[2].experimental);
         controller.dispatch(Command::Next);
         assert_eq!(controller.snapshot().stage, Stage::Browser);
         assert!(controller.snapshot().error.is_some());
@@ -2023,6 +2161,64 @@ mod tests {
     }
 
     #[test]
+    fn skip_all_is_persistent_and_legacy_blocked_installs_resume_at_sponsorblock() {
+        let backend = fake();
+        let mut wizard = controller(&backend);
+        choose_fresh(&mut wizard);
+        wizard.dispatch(Command::SkipAddons);
+        assert_eq!(controller(&backend).snapshot().stage, Stage::Ready);
+        assert!(backend.0.borrow().opened.is_empty());
+        let mut old = wizard.progress.clone();
+        old.stage = Stage::Suite;
+        old.suite = SuiteState::NotStarted;
+        backend.save_progress(&old).unwrap();
+        let mut resumed = controller(&backend);
+        assert_eq!(resumed.snapshot().stage, Stage::SponsorBlock);
+        resumed.dispatch(Command::Back);
+        assert_eq!(resumed.snapshot().stage, Stage::Tampermonkey);
+    }
+
+    #[test]
+    fn back_does_not_relabel_an_existing_profile_as_fresh() {
+        let backend = fake();
+        let mut wizard = controller(&backend);
+        choose_browser(&mut wizard);
+        wizard.dispatch(Command::SelectProfileMode {
+            mode: ProfileMode::Existing,
+        });
+        wizard.dispatch(Command::SelectProfile { id: "p0".into() });
+        wizard.dispatch(Command::Next);
+        let original = backend.0.borrow().saved.clone();
+        wizard.dispatch(Command::Back);
+        wizard.dispatch(Command::SelectProfileMode {
+            mode: ProfileMode::Fresh,
+        });
+        wizard.dispatch(Command::Back);
+        wizard.dispatch(Command::Next);
+        assert!(!wizard.snapshot().fresh_prepared);
+        wizard.dispatch(Command::Next);
+        assert_ne!(backend.0.borrow().saved, original);
+        assert_eq!(backend.0.borrow().created, 1);
+    }
+
+    #[test]
+    fn changed_selection_cannot_open_or_confirm_addons_in_the_wrong_profile() {
+        let backend = fake();
+        let mut wizard = controller(&backend);
+        choose_fresh(&mut wizard);
+        let saved = backend.0.borrow_mut().saved.take();
+        wizard.dispatch(Command::OpenTampermonkey);
+        assert!(backend.0.borrow().opened.is_empty());
+        backend.0.borrow_mut().saved = saved;
+        wizard.dispatch(Command::OpenTampermonkey);
+        wizard.dispatch(Command::ConfirmTampermonkey);
+        backend.0.borrow_mut().saved = None;
+        wizard.dispatch(Command::OpenSuite);
+        assert!(wizard.snapshot().error.is_some());
+        assert_eq!(backend.0.borrow().opened, ["tampermonkey"]);
+    }
+
+    #[test]
     fn fresh_profile_is_saved_automatically_and_all_addons_can_be_skipped() {
         let backend = fake();
         let mut controller = controller(&backend);
@@ -2030,7 +2226,6 @@ mod tests {
         assert_eq!(backend.0.borrow().created, 1);
         assert!(backend.0.borrow().saved.is_some());
         controller.dispatch(Command::SkipTampermonkey);
-        controller.dispatch(Command::SkipSuite);
         assert_eq!(controller.snapshot().stage, Stage::SponsorBlock);
         controller.dispatch(Command::SkipSponsorBlock);
         assert_eq!(controller.snapshot().stage, Stage::Ready);
@@ -2092,7 +2287,9 @@ mod tests {
         progress.profile_mode = Some(ProfileMode::Fresh);
         progress.creation_pending = true;
         backend.0.borrow_mut().record = Some(progress);
-        backend.create_blank(BrowserKind::Firefox).unwrap(); // A crash happened here.
+        backend
+            .create_blank(BrowserKind::Firefox, ProfileMode::Fresh)
+            .unwrap(); // A crash happened here.
         let mut resumed = controller(&backend);
         assert!(!resumed.progress.creation_pending);
         assert!(resumed.progress.selection.is_some());
@@ -2112,7 +2309,9 @@ mod tests {
             progress.creation_pending = true;
             backend.0.borrow_mut().record = Some(progress);
             for _ in 0..additional {
-                backend.create_blank(BrowserKind::Firefox).unwrap();
+                backend
+                    .create_blank(BrowserKind::Firefox, ProfileMode::Fresh)
+                    .unwrap();
             }
             let mut resumed = controller(&backend);
             resumed.dispatch(Command::Next);
@@ -2153,7 +2352,7 @@ mod tests {
             backend.0.borrow().saved.as_ref().unwrap().browser_kind,
             BrowserKind::Firefox
         );
-        assert_eq!(wizard.snapshot().stage, Stage::Welcome);
+        assert_eq!(wizard.snapshot().stage, Stage::Browser);
     }
 
     #[test]
@@ -2242,7 +2441,7 @@ mod tests {
         assert!(wizard.snapshot().error.is_some());
         assert!(backend.0.borrow().opened.is_empty());
         wizard.dispatch(Command::ConfirmSuite);
-        assert_eq!(wizard.snapshot().stage, Stage::Suite);
+        assert_eq!(wizard.snapshot().stage, Stage::SponsorBlock);
     }
 
     #[test]
@@ -2272,8 +2471,22 @@ mod tests {
                 .unwrap()
                 .contains("existing router")
         );
-        assert_eq!(wizard.snapshot().tampermonkey, TampermonkeyState::Waiting);
+        assert_eq!(
+            wizard.snapshot().tampermonkey,
+            TampermonkeyState::NotStarted
+        );
         assert!(backend.0.borrow().opened.is_empty());
+        backend.0.borrow_mut().fail_open = false;
+        wizard.dispatch(Command::OpenTampermonkey);
+        wizard.dispatch(Command::ConfirmTampermonkey);
+        backend.0.borrow_mut().fail_open = true;
+        wizard.dispatch(Command::OpenSuite);
+        assert_eq!(
+            controller(&backend).snapshot().suite,
+            SuiteState::NotStarted
+        );
+        wizard.dispatch(Command::ConfirmSuite);
+        assert_eq!(wizard.snapshot().stage, Stage::Suite);
     }
 
     #[test]
@@ -2282,7 +2495,6 @@ mod tests {
         let mut wizard = controller(&backend);
         choose_fresh(&mut wizard);
         wizard.dispatch(Command::SkipTampermonkey);
-        wizard.dispatch(Command::SkipSuite);
         wizard.dispatch(Command::SkipSponsorBlock);
         wizard.dispatch(Command::Finish);
         let mut resumed = controller(&backend);
@@ -2294,7 +2506,7 @@ mod tests {
         let mut changed = controller(&backend);
         assert_eq!(changed.snapshot().stage, Stage::Recovery);
         changed.dispatch(Command::Restart);
-        assert_eq!(changed.snapshot().stage, Stage::Welcome);
+        assert_eq!(changed.snapshot().stage, Stage::Browser);
     }
 
     #[test]
@@ -2371,7 +2583,10 @@ mod tests {
         backend.0.borrow_mut().fail_open = true;
         wizard.dispatch(Command::OpenSponsorBlock);
         assert_eq!(wizard.snapshot().stage, Stage::SponsorBlock);
-        assert_eq!(wizard.snapshot().sponsorblock, SponsorBlockState::Waiting);
+        assert_eq!(
+            wizard.snapshot().sponsorblock,
+            SponsorBlockState::NotStarted
+        );
         assert!(wizard.snapshot().error.is_some());
         assert!(backend.0.borrow().opened.is_empty());
     }
@@ -2385,10 +2600,10 @@ mod tests {
         wizard.dispatch(Command::Back);
         assert_eq!(wizard.snapshot().stage, Stage::SponsorBlock);
         wizard.dispatch(Command::Back);
-        assert_eq!(wizard.snapshot().stage, Stage::Suite);
-        wizard.dispatch(Command::Next);
+        assert_eq!(wizard.snapshot().stage, Stage::Tampermonkey);
+        wizard.dispatch(Command::SkipTampermonkey);
         assert_eq!(wizard.snapshot().sponsorblock, SponsorBlockState::Skipped);
-        for _ in 0..4 {
+        for _ in 0..3 {
             wizard.dispatch(Command::Back);
         }
         assert_eq!(wizard.snapshot().stage, Stage::Browser);
@@ -2397,9 +2612,8 @@ mod tests {
         wizard.dispatch(Command::Next);
         wizard.dispatch(Command::Next);
         wizard.dispatch(Command::SkipTampermonkey);
-        wizard.dispatch(Command::SkipSuite);
         assert_eq!(wizard.snapshot().sponsorblock, SponsorBlockState::Skipped);
-        for _ in 0..4 {
+        for _ in 0..3 {
             wizard.dispatch(Command::Back);
         }
         wizard.dispatch(Command::SelectBrowser { id: "b1".into() });
@@ -2413,7 +2627,7 @@ mod tests {
             wizard.snapshot().sponsorblock,
             SponsorBlockState::NotStarted
         );
-        assert_eq!(wizard.snapshot().stage, Stage::Welcome);
+        assert_eq!(wizard.snapshot().stage, Stage::Browser);
         assert_eq!(backend.0.borrow().created, 1);
     }
 
@@ -2426,7 +2640,7 @@ mod tests {
         wizard.dispatch(Command::Retry);
         assert_eq!(backend.0.borrow().opened, ["sponsorblock"]);
         assert_eq!(wizard.snapshot().sponsorblock, SponsorBlockState::Waiting);
-        for _ in 0..3 {
+        for _ in 0..2 {
             wizard.dispatch(Command::Back);
         }
         assert_eq!(wizard.snapshot().stage, Stage::Profile);
@@ -2612,10 +2826,11 @@ mod tests {
             Command::SkipSponsorBlock,
             Command::CopySponsorBlockSettings,
             Command::CopySponsorBlockRecommendedSettings,
-            Command::SelectBrowser { id: "b0".into() },
+            Command::SkipAddons,
+            Command::SelectProfile { id: "p0".into() },
         ] {
             assert_eq!(wizard.dispatch(command), Outcome::None);
-            assert_eq!(wizard.snapshot().stage, Stage::Welcome);
+            assert_eq!(wizard.snapshot().stage, Stage::Browser);
         }
         for bad in ["b-1", "b9999", "b00", "b١", "p0", "b0\0", "b0;cmd"] {
             assert!(choice_index(bad, 'b', 5).is_none());
@@ -2718,6 +2933,7 @@ mod tests {
         assert_eq!(completed.sponsorblock, SponsorBlockState::Skipped);
         assert!(completed.completed);
         let mut initial = serde_json::to_value(Progress::initial()).unwrap();
+        initial["stage"] = "welcome".into();
         initial.as_object_mut().unwrap().remove("sponsorblock");
         assert_eq!(
             parse_progress(&serde_json::to_vec(&initial).unwrap(), &roots).unwrap(),
@@ -2802,7 +3018,7 @@ mod tests {
         let first = Progress::initial();
         write_progress(&first, &path, &roots).unwrap();
         let mut second = first.clone();
-        second.stage = Stage::Browser;
+        second.profile_mode = Some(ProfileMode::Existing);
         write_progress(&second, &path, &roots).unwrap();
         assert_eq!(load_progress(&path, &roots).unwrap(), Some(second));
         let backup = fixture.0.join("onboarding.json.previous");
@@ -3071,12 +3287,12 @@ mod tests {
         });
         assert_eq!(wizard.snapshot().managed_profiles.len(), 1);
         wizard.dispatch(Command::NewManagedProfile);
-        assert_eq!(wizard.snapshot().stage, Stage::Welcome);
+        assert_eq!(wizard.snapshot().stage, Stage::Browser);
         assert_eq!(backend.0.borrow().managed.len(), 1);
         assert_eq!(backend.0.borrow().created, 0);
         wizard.show_profiles();
         wizard.dispatch(Command::RestartSetup);
-        assert_eq!(wizard.snapshot().stage, Stage::Welcome);
+        assert_eq!(wizard.snapshot().stage, Stage::Browser);
         assert_eq!(backend.0.borrow().managed.len(), 1);
         assert!(backend.0.borrow().opened.is_empty());
     }

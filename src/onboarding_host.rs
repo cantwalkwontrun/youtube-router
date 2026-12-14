@@ -50,7 +50,15 @@ pub const HOST_MESSAGE: u32 = WM_APP + 24;
 const MAX_COMMAND_BYTES: usize = 8192;
 const MAX_PENDING_MESSAGES: usize = 16;
 const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
-const HTML: &str = include_str!("../assets/onboarding/index.html");
+static HTML: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let font = include_bytes!("../assets/onboarding/roboto-latin-wght-normal.woff2");
+    include_str!("../assets/onboarding/index.html")
+        .replace("{{ROBOTO}}", &data_uri("font/woff2", font))
+        .replace(
+            "{{ROUTER_LOGO}}",
+            include_str!("../assets/branding/router-tray.svg"),
+        )
+});
 
 struct NativeParent(HWND);
 
@@ -102,10 +110,13 @@ fn local_message(source: &str, body: &[u8], embedded_uri: Option<&str>) -> Optio
 // exact data URI rather than about:blank. Derive it from the embedded bytes;
 // never permit arbitrary data URLs, even on that first navigation.
 fn embedded_document_uri(html: &str) -> String {
+    data_uri("text/html;charset=utf-8", html.as_bytes())
+}
+
+fn data_uri(mime: &str, bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let bytes = html.as_bytes();
     let mut uri = String::with_capacity(37 + bytes.len().div_ceil(3) * 4);
-    uri.push_str("data:text/html;charset=utf-8;base64,");
+    uri.push_str(&format!("data:{mime};base64,"));
     for chunk in bytes.chunks(3) {
         let first = chunk[0];
         let second = chunk.get(1).copied().unwrap_or(0);
@@ -199,10 +210,10 @@ impl WizardHost {
             return Err("The setup window dimensions are unavailable.".into());
         }
         let initial_navigation = Rc::new(Cell::new(true));
-        let embedded_uri = Rc::new(embedded_document_uri(HTML));
+        let embedded_uri = Rc::new(embedded_document_uri(&HTML));
         let navigation_uri = embedded_uri.clone();
         let webview = WebViewBuilder::new_with_web_context(&mut context)
-            .with_html(HTML)
+            .with_html(HTML.as_str())
             .with_bounds(bounds(client.right.max(1), client.bottom.max(1))?)
             .with_background_color((13, 15, 22, 255))
             .with_incognito(true)
@@ -646,13 +657,15 @@ mod tests {
             assert!(!host.is_ready());
             host.resume().unwrap();
             pump_until(&mut host, WizardHost::is_ready);
-            assert_eq!(stage(&host), Stage::Welcome);
+            assert_eq!(stage(&host), Stage::Browser);
             assert_eq!(
                 evaluate(&mut host, "document.documentElement.lang"),
                 "en-GB"
             );
-            click(&mut host, "#continue");
-            assert_eq!(stage(&host), Stage::Browser);
+            assert_eq!(
+                evaluate(&mut host, "document.getElementById('continue').disabled"),
+                true
+            );
             assert_eq!(
                 evaluate(&mut host, "document.getElementById('browser').hidden"),
                 false
@@ -678,8 +691,7 @@ mod tests {
             assert_eq!(stage(&host), Stage::Tampermonkey);
             if skip_extras {
                 click(&mut host, "#skip");
-                assert_eq!(stage(&host), Stage::Suite);
-                click(&mut host, "#skip");
+                assert_eq!(stage(&host), Stage::SponsorBlock);
             } else {
                 click(&mut host, "#continue"); // Fake backend records store opening.
                 assert_eq!(
@@ -701,34 +713,6 @@ mod tests {
                 click(&mut host, "#continue"); // User confirmation, not auto-detection.
             }
             assert_eq!(stage(&host), Stage::SponsorBlock);
-            click(
-                &mut host,
-                "[data-command='copySponsorBlockRecommendedSettings']",
-            );
-            assert!(
-                host.controller
-                    .as_ref()
-                    .unwrap()
-                    .snapshot()
-                    .sponsorblock_recommended_settings_copied
-            );
-            click(&mut host, "#sb-current-style > summary");
-            click(&mut host, "[data-command='copySponsorBlockSettings']");
-            assert!(
-                host.controller
-                    .as_ref()
-                    .unwrap()
-                    .snapshot()
-                    .sponsorblock_template_copied
-            ); // Fake backend only: the real clipboard is unchanged.
-            assert!(
-                !host
-                    .controller
-                    .as_ref()
-                    .unwrap()
-                    .snapshot()
-                    .sponsorblock_recommended_settings_copied
-            );
             if skip_extras {
                 click(&mut host, "#skip");
             } else {
@@ -744,6 +728,38 @@ mod tests {
                 );
                 click(&mut host, "#sb-confirm");
                 assert_eq!(stage(&host), Stage::SponsorBlock);
+                assert_eq!(
+                    evaluate(&mut host, "document.getElementById('sb-template').hidden"),
+                    false
+                );
+                click(
+                    &mut host,
+                    "[data-command='copySponsorBlockRecommendedSettings']",
+                );
+                assert!(
+                    host.controller
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .sponsorblock_recommended_settings_copied
+                );
+                click(&mut host, "#sb-current-style > summary");
+                click(&mut host, "[data-command='copySponsorBlockSettings']");
+                assert!(
+                    host.controller
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .sponsorblock_template_copied
+                ); // Fake backend only: the real clipboard is unchanged.
+                assert!(
+                    !host
+                        .controller
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .sponsorblock_recommended_settings_copied
+                );
                 click(&mut host, "#continue");
             }
             assert_eq!(stage(&host), Stage::Ready);
@@ -912,10 +928,10 @@ mod tests {
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(bytes.len() > 100);
         click(&mut host, "#back");
-        assert_eq!(stage(&host), Stage::Welcome);
+        assert_eq!(stage(&host), Stage::Browser);
         click(&mut host, "#manage-profiles");
         click(&mut host, "[data-command='newManagedProfile']");
-        assert_eq!(stage(&host), Stage::Welcome);
+        assert_eq!(stage(&host), Stage::Browser);
         assert!(!host.controller.as_ref().unwrap().snapshot().completed);
         drop(host);
         drop(window);
@@ -966,7 +982,7 @@ mod tests {
                 format!("data:text/html;charset=utf-8;base64,{base64}")
             );
         }
-        let embedded = embedded_document_uri(HTML);
+        let embedded = embedded_document_uri(&HTML);
         assert!(matches!(
             local_message(&embedded, br#"{"type":"ready"}"#, Some(&embedded)),
             Some(HostMessage::Ready)
@@ -1018,6 +1034,8 @@ mod tests {
     #[test]
     fn packaged_document_is_local_and_sets_british_english() {
         assert!(HTML.len() < 2 * 1024 * 1024);
+        assert!(HTML.contains("data:font/woff2;base64,d09GMg"));
+        assert!(!HTML.contains("{{ROUTER_LOGO}}"));
         assert!(HTML.contains("lang=\"en-GB\""));
         assert!(HTML.contains("Content-Security-Policy"));
         assert!(HTML.contains("default-src 'none'"));

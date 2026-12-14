@@ -135,10 +135,18 @@ fn known_executables(kind: BrowserKind, roots: &KnownRoots) -> Vec<PathBuf> {
         BrowserKind::Chrome => &[r"Google\Chrome\Application\chrome.exe"],
         BrowserKind::Edge => &[r"Microsoft\Edge\Application\msedge.exe"],
         BrowserKind::Brave => &[r"BraveSoftware\Brave-Browser\Application\brave.exe"],
+        BrowserKind::Vivaldi => &[r"Vivaldi\Application\vivaldi.exe"],
         BrowserKind::Opera => &[
+            r"Programs\Opera\opera.exe",
+            r"Opera\opera.exe",
             r"Programs\Opera\launcher.exe",
-            r"Programs\Opera GX\launcher.exe",
             r"Opera\launcher.exe",
+        ],
+        BrowserKind::OperaGx => &[
+            r"Programs\Opera GX\opera.exe",
+            r"Opera GX\opera.exe",
+            r"Programs\Opera GX\launcher.exe",
+            r"Opera GX\launcher.exe",
         ],
     };
     ["%ProgramFiles%", "%ProgramFiles(x86)%", "%LOCALAPPDATA%"]
@@ -155,7 +163,8 @@ fn profile_root(kind: BrowserKind, roots: &KnownRoots) -> Result<PathBuf> {
         BrowserKind::Chrome => ("%LOCALAPPDATA%", r"Google\Chrome\User Data"),
         BrowserKind::Edge => ("%LOCALAPPDATA%", r"Microsoft\Edge\User Data"),
         BrowserKind::Brave => ("%LOCALAPPDATA%", r"BraveSoftware\Brave-Browser\User Data"),
-        BrowserKind::Opera => ("%APPDATA%", r"Opera Software\Opera Stable"),
+        BrowserKind::Vivaldi => ("%LOCALAPPDATA%", r"Vivaldi\User Data"),
+        BrowserKind::Opera | BrowserKind::OperaGx => return Err(RouterError::UnsupportedBrowser),
     };
     Ok(roots.root(token)?.join(relative))
 }
@@ -341,31 +350,13 @@ pub fn discover(roots: &KnownRoots) -> Vec<BrowserInstallation> {
             if !identity_matches(kind, &executable, &identity) {
                 continue;
             }
-            let Ok(mut root) = profile_root(kind, roots) else {
-                continue;
-            };
-            if kind == BrowserKind::Opera
-                && key.contains("opera gx")
-                && let Ok(appdata) = roots.root("%APPDATA%")
-            {
-                root = appdata.join(r"Opera Software\Opera GX Stable");
-            }
-            let mut profiles = if kind.gecko() {
-                gecko_profiles(&root, roots)
-            } else if kind == BrowserKind::Opera {
-                let profile = BrowserProfile {
-                    name: "Default".into(),
-                    directory: root.clone(),
-                    user_data: root,
-                    chromium_name: None,
-                };
-                if usable_profile(&profile, roots) {
-                    vec![profile]
-                } else {
-                    Vec::new()
-                }
-            } else {
-                chromium_profiles(&root, roots)
+            // Opera's personal and GX side profiles aren't Chromium profile
+            // directories. Only offer explicitly marked Router profiles there.
+            let mut profiles = match profile_root(kind, roots) {
+                Ok(root) if kind.gecko() => gecko_profiles(&root, roots),
+                Ok(root) => chromium_profiles(&root, roots),
+                Err(_) if kind.opera() => Vec::new(),
+                Err(_) => continue,
             };
             // Owned profiles do not modify the browser's standard profile registry.
             profiles.extend(crate::owned_profiles::discover(kind, roots));
@@ -409,6 +400,38 @@ mod tests {
         let ini = "[Profile0]\nIsRelative=1\nPath=Profiles/a\n[Profile1]\nIsRelative=1\nPath=Profiles/a\n[Profile2]\nPath=Profiles/missing\n";
         assert_eq!(parse_gecko_ini(ini, root).len(), 1);
     }
+    #[test]
+    fn opera_editions_use_distinct_metadata_and_never_scan_personal_profiles() {
+        let roots = KnownRoots(vec![
+            ("%LOCALAPPDATA%", PathBuf::from(r"C:\Local")),
+            ("%APPDATA%", PathBuf::from(r"C:\Roaming")),
+        ]);
+        let regular = ("Opera Internet Browser".into(), "opera.exe".into());
+        let gx = ("Opera GX Internet Browser".into(), "opera.exe".into());
+        let path = Path::new(r"C:\Local\Programs\Opera GX\opera.exe");
+        assert!(identity_matches(BrowserKind::OperaGx, path, &gx));
+        assert!(!identity_matches(BrowserKind::Opera, path, &gx));
+        assert!(!identity_matches(BrowserKind::OperaGx, path, &regular));
+        assert!(identity_matches(
+            BrowserKind::Opera,
+            Path::new(r"C:\Local\Programs\Opera\opera.exe"),
+            &regular
+        ));
+        assert!(known_executables(BrowserKind::OperaGx, &roots).contains(&path.to_path_buf()));
+        for kind in [BrowserKind::Opera, BrowserKind::OperaGx] {
+            assert!(profile_root(kind, &roots).is_err());
+        }
+        assert_eq!(
+            profile_root(BrowserKind::Vivaldi, &roots).unwrap(),
+            PathBuf::from(r"C:\Local\Vivaldi\User Data")
+        );
+        assert!(identity_matches(
+            BrowserKind::Vivaldi,
+            Path::new(r"C:\Local\Vivaldi\Application\vivaldi.exe"),
+            &("Vivaldi".into(), "vivaldi.exe".into())
+        ));
+    }
+
     #[test]
     fn executable_name_alone_is_not_browser_identity() {
         assert!(identity_matches(

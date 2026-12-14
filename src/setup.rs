@@ -1,5 +1,5 @@
 //! Optional, user-confirmed setup sources. No credential or extension-store writes.
-use crate::{Result, RouterError, model::BrowserKind};
+use crate::{Result, model::BrowserKind};
 
 #[derive(Clone, Copy, Debug)]
 pub enum SetupAction {
@@ -11,21 +11,20 @@ pub enum SetupAction {
 
 impl SetupAction {
     pub fn url(self, kind: BrowserKind) -> Result<&'static str> {
-        if kind == BrowserKind::Opera {
-            return Err(RouterError::UnsupportedBrowser);
-        }
         Ok(match self {
             Self::Tampermonkey => match kind {
                 BrowserKind::Firefox | BrowserKind::Zen => {
                     "https://addons.mozilla.org/en-US/firefox/addon/tampermonkey/"
                 }
-                BrowserKind::Chrome | BrowserKind::Brave => {
+                BrowserKind::Chrome | BrowserKind::Brave | BrowserKind::Vivaldi => {
                     "https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo"
                 }
                 BrowserKind::Edge => {
                     "https://microsoftedge.microsoft.com/addons/detail/iikmkjmpaadaobahmlepeloendndfphd"
                 }
-                BrowserKind::Opera => unreachable!(),
+                BrowserKind::Opera | BrowserKind::OperaGx => {
+                    "https://addons.opera.com/en/extensions/details/tampermonkey-beta/"
+                }
             },
             Self::MasterSuite => {
                 "https://github.com/cantwalkwontrun/youtube-master-suite/releases/latest/download/youtube-master-suite.user.js"
@@ -34,17 +33,22 @@ impl SetupAction {
                 BrowserKind::Firefox | BrowserKind::Zen => {
                     "https://addons.mozilla.org/en-GB/firefox/addon/sponsorblock/"
                 }
-                BrowserKind::Chrome | BrowserKind::Brave => {
+                BrowserKind::Chrome
+                | BrowserKind::Brave
+                | BrowserKind::Vivaldi
+                | BrowserKind::Opera
+                | BrowserKind::OperaGx => {
                     "https://chromewebstore.google.com/detail/sponsorblock-for-youtube/mnjggcdmjocbbbhaepdhchncahnbgone"
                 }
                 BrowserKind::Edge => {
                     "https://microsoftedge.microsoft.com/addons/detail/sponsorblock-for-youtube-/mbmgnelfcpoecdepckhlhegpcehmpmji"
                 }
-                BrowserKind::Opera => unreachable!(),
             },
             Self::ManageExtensions => match kind {
                 BrowserKind::Firefox | BrowserKind::Zen => "about:addons",
                 BrowserKind::Edge => "edge://extensions/",
+                BrowserKind::Vivaldi => "vivaldi://extensions/",
+                BrowserKind::Opera | BrowserKind::OperaGx => "opera://extensions/",
                 _ => "chrome://extensions/",
             },
         })
@@ -91,10 +95,7 @@ mod tests {
                 .unwrap()
                 .starts_with("https://chromewebstore.google.com/")
         );
-        for kind in BrowserKind::ALL
-            .into_iter()
-            .filter(|kind| *kind != BrowserKind::Opera)
-        {
+        for kind in BrowserKind::ALL {
             let url = SetupAction::MasterSuite.url(kind).unwrap();
             assert_eq!(
                 url,
@@ -106,29 +107,45 @@ mod tests {
             assert!(message.contains("No skips"));
             assert!(message.contains("does not bypass"));
         }
-        assert!(SetupAction::Tampermonkey.url(BrowserKind::Opera).is_err());
+        for kind in [BrowserKind::Opera, BrowserKind::OperaGx] {
+            assert!(
+                SetupAction::Tampermonkey
+                    .url(kind)
+                    .unwrap()
+                    .starts_with("https://addons.opera.com/")
+            );
+            assert_eq!(
+                SetupAction::ManageExtensions.url(kind).unwrap(),
+                "opera://extensions/"
+            );
+        }
+        assert_eq!(
+            SetupAction::ManageExtensions
+                .url(BrowserKind::Vivaldi)
+                .unwrap(),
+            "vivaldi://extensions/"
+        );
     }
 
     #[test]
     fn sponsorblock_uses_only_the_official_browser_stores() {
         for kind in BrowserKind::ALL {
             let source = SetupAction::SponsorBlock.url(kind);
-            if kind == BrowserKind::Opera {
-                assert!(source.is_err());
-                continue;
-            }
             let source = source.unwrap();
             let expected = match kind {
                 BrowserKind::Firefox | BrowserKind::Zen => {
                     "https://addons.mozilla.org/en-GB/firefox/addon/sponsorblock/"
                 }
-                BrowserKind::Chrome | BrowserKind::Brave => {
+                BrowserKind::Chrome
+                | BrowserKind::Brave
+                | BrowserKind::Vivaldi
+                | BrowserKind::Opera
+                | BrowserKind::OperaGx => {
                     "https://chromewebstore.google.com/detail/sponsorblock-for-youtube/mnjggcdmjocbbbhaepdhchncahnbgone"
                 }
                 BrowserKind::Edge => {
                     "https://microsoftedge.microsoft.com/addons/detail/sponsorblock-for-youtube-/mbmgnelfcpoecdepckhlhegpcehmpmji"
                 }
-                BrowserKind::Opera => unreachable!(),
             };
             assert_eq!(source, expected);
             assert!(!source.contains('?'));

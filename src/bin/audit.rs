@@ -19,6 +19,11 @@ fn audit() -> router_core::Result<()> {
     if args == ["--check-native-profile"] || args == ["--link-native-profile"] {
         return native_profile(args == ["--link-native-profile"]);
     }
+    if args == ["--prepare-taskbar-shortcut"] {
+        let path = router_core::shell_integration::prepare_taskbar_shortcut()?;
+        println!("Ready to pin: {}", path.display());
+        return Ok(());
+    }
     if args == ["--ui-check"] {
         return router_core::tray::check_hidden_ui();
     }
@@ -44,14 +49,19 @@ fn audit() -> router_core::Result<()> {
         "availableCapabilities": {
             "validatedNativeLaunch": ["Firefox", "Zen"],
             "nativeRoutingAndShortcuts": ["Firefox"],
+            "experimentalRoutingAndShortcuts": ["Zen"],
             "profileExtensionSettings": ["Firefox", "Zen"],
             "chromiumExtensionManager": true,
         },
+        "zenRoutingProfilesWithSavedPreferences": catalog.iter()
+            .filter(|b| b.kind == BrowserKind::Zen)
+            .flat_map(|b| &b.profiles)
+            .filter(|profile| router_core::runtime::routing_profile(BrowserKind::Zen, profile, &roots)).count(),
         "legacyRouterRunning": router_core::native::legacy_router_running(),
         "savedSelectionPresent": matches!(saved, Ok(Some(_))), "savedSelectionValid": valid,
         "selectionReadError": saved.err().map(|error| error.message()),
         "browsers": catalog.iter().map(|browser| json!({ "kind": browser.kind, "profileCount": browser.profiles.len(),
-            "launchSupported": browser.kind != router_core::model::BrowserKind::Opera })).collect::<Vec<_>>(),
+            "launchSupported": true, "wip": browser.kind.experimental(), "routerProfilesOnly": browser.kind.opera() })).collect::<Vec<_>>(),
     })).map_err(|_| router_core::RouterError::MetadataInvalid)?);
     Ok(())
 }

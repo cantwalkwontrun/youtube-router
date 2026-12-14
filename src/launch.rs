@@ -48,9 +48,6 @@ pub fn validate_selection<'a>(
     {
         return Err(RouterError::NativeRegistrationInvalid);
     }
-    if selection.browser_kind == BrowserKind::Opera {
-        return Err(RouterError::UnsupportedBrowser);
-    }
     let executable = roots.decode(&selection.executable_path)?;
     let directory = roots.decode(&selection.profile_directory)?;
     let matches: Vec<_> = catalog
@@ -78,6 +75,9 @@ pub fn validate_selection<'a>(
         return Err(RouterError::ProfileUnavailable);
     }
     paths::no_redirected_ancestors(&directory)?;
+    if browser.kind.opera() {
+        crate::owned_profiles::owned_profile_root(browser.kind, profiles[0], roots)?;
+    }
     if let Some(id) = &selection.web_app_id {
         native_app::validate(browser, profiles[0], id, roots)?;
     }
@@ -85,9 +85,6 @@ pub fn validate_selection<'a>(
 }
 
 pub fn plan(browser: &BrowserInstallation, profile: &BrowserProfile) -> Result<LaunchPlan> {
-    if browser.kind == BrowserKind::Opera {
-        return Err(RouterError::UnsupportedBrowser);
-    }
     let arguments = if browser.kind.gecko() {
         vec![
             "-profile".into(),
@@ -104,11 +101,21 @@ pub fn plan(browser: &BrowserInstallation, profile: &BrowserProfile) -> Result<L
         if !paths::equal(&profile.user_data.join(name), &profile.directory) {
             return Err(RouterError::InvalidSelection);
         }
-        vec![
-            OsString::from(format!("--user-data-dir={}", profile.user_data.display())),
-            format!("--profile-directory={name}").into(),
-            "--app=https://www.youtube.com/".into(),
-        ]
+        let mut args = vec![OsString::from(format!(
+            "--user-data-dir={}",
+            profile.user_data.display()
+        ))];
+        if browser.kind.opera() {
+            if name != "Default" {
+                return Err(RouterError::InvalidSelection);
+            }
+            args.push("--new-window".into());
+            args.push("https://www.youtube.com/".into());
+        } else {
+            args.push(format!("--profile-directory={name}").into());
+            args.push("--app=https://www.youtube.com/".into());
+        }
+        args
     };
     Ok(LaunchPlan {
         executable: browser.executable.clone(),
@@ -136,7 +143,7 @@ pub fn setup_plan(
     // Use an ordinary browser window for browser-owned installation prompts.
     // Never send setup through the OS default browser or inject app tabs.
     plan.arguments.pop();
-    if !browser.kind.gecko() {
+    if browser.kind.app_window() {
         plan.arguments.push("--new-window".into());
     }
     plan.arguments.push(url.into());
@@ -259,7 +266,10 @@ mod tests {
     }
     #[test]
     fn chromium_profile_and_user_data_must_correspond() {
-        for kind in [BrowserKind::Chrome, BrowserKind::Edge, BrowserKind::Brave] {
+        for kind in BrowserKind::ALL
+            .into_iter()
+            .filter(|kind| kind.app_window())
+        {
             let (browser, mut profile) = fixture(kind);
             assert_eq!(
                 plan(&browser, &profile).unwrap().arguments[2],
@@ -273,12 +283,25 @@ mod tests {
         }
     }
     #[test]
-    fn opera_and_native_selections_are_explicitly_blocked() {
-        let (browser, profile) = fixture(BrowserKind::Opera);
-        assert_eq!(
-            plan(&browser, &profile).unwrap_err(),
-            RouterError::UnsupportedBrowser
-        );
+    fn opera_windows_use_a_dedicated_data_directory_without_app_or_side_profile_flags() {
+        for kind in [BrowserKind::Opera, BrowserKind::OperaGx] {
+            let (browser, mut profile) = fixture(kind);
+            let args = plan(&browser, &profile).unwrap().arguments;
+            assert_eq!(
+                args,
+                [
+                    r"--user-data-dir=C:\Browser Data",
+                    "--new-window",
+                    "https://www.youtube.com/"
+                ]
+            );
+            profile.chromium_name = Some("Profile 1".into());
+            profile.directory = profile.user_data.join("Profile 1");
+            assert!(plan(&browser, &profile).is_err());
+        }
+    }
+    #[test]
+    fn invalid_native_selections_are_explicitly_blocked() {
         let selection = BrowserSelection {
             schema_version: 1,
             browser_kind: BrowserKind::Firefox,
@@ -294,10 +317,7 @@ mod tests {
 
     #[test]
     fn setup_uses_the_same_profile_without_app_mode_or_shell_navigation() {
-        for kind in BrowserKind::ALL
-            .into_iter()
-            .filter(|kind| *kind != BrowserKind::Opera)
-        {
+        for kind in BrowserKind::ALL {
             let (browser, profile) = fixture(kind);
             for action in [
                 SetupAction::Tampermonkey,
@@ -315,6 +335,10 @@ mod tests {
                 );
                 if kind.gecko() {
                     assert_eq!(plan.arguments[1], profile.directory.as_os_str());
+                } else if kind.opera() {
+                    assert_eq!(plan.arguments.len(), 3);
+                    assert_eq!(plan.arguments[0], r"--user-data-dir=C:\Browser Data");
+                    assert_eq!(plan.arguments[1], "--new-window");
                 } else {
                     assert_eq!(plan.arguments[1], "--profile-directory=Default");
                     assert!(plan.arguments[0].to_string_lossy().contains("Browser Data"));

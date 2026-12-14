@@ -24,12 +24,11 @@ struct Ownership {
     browser_kind: BrowserKind,
     #[serde(default)]
     appearance_preset: AppearancePreset,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    zen_routing: bool,
 }
 
 fn root(kind: BrowserKind, roots: &KnownRoots) -> Result<PathBuf> {
-    if kind == BrowserKind::Opera {
-        return Err(RouterError::UnsupportedBrowser);
-    }
     Ok(roots
         .prototype_directory()?
         .join("BrowserProfiles")
@@ -161,6 +160,14 @@ pub fn discover(kind: BrowserKind, roots: &KnownRoots) -> Vec<BrowserProfile> {
 }
 
 pub fn create_blank(kind: BrowserKind, roots: &KnownRoots) -> Result<BrowserProfile> {
+    create(kind, roots, false)
+}
+
+pub(crate) fn create_routing_zen(roots: &KnownRoots) -> Result<BrowserProfile> {
+    create(BrowserKind::Zen, roots, true)
+}
+
+fn create(kind: BrowserKind, roots: &KnownRoots, zen_routing: bool) -> Result<BrowserProfile> {
     let root = root(kind, roots)?;
     paths::no_redirected_ancestors(&root)?;
     fs::create_dir_all(&root).map_err(|_| RouterError::StorageUnavailable)?;
@@ -175,12 +182,13 @@ pub fn create_blank(kind: BrowserKind, roots: &KnownRoots) -> Result<BrowserProf
     }
     let appearance_preset = appearance::default_for(kind);
     if appearance_preset == AppearancePreset::BlackCompact {
-        appearance::create_fresh_zen_preset(&directory)?;
+        appearance::create_fresh_zen_preset(&directory, zen_routing)?;
     }
     let bytes = serde_json::to_vec(&Ownership {
         schema_version: 1,
         browser_kind: kind,
         appearance_preset,
+        zen_routing,
     })
     .map_err(|_| RouterError::InvalidSelection)?;
     let mut marker = OpenOptions::new()
@@ -194,6 +202,39 @@ pub fn create_blank(kind: BrowserKind, roots: &KnownRoots) -> Result<BrowserProf
         .map_err(|_| RouterError::StorageUnavailable)?;
     // Browser initialisation and account sign-in occur only when the user launches it.
     Ok(profile)
+}
+
+/// A matching app ID alone must never arm the hooks for a linked or
+/// pre-existing Zen profile. Require both the original preset and the
+/// browser's saved preferences. Never execute JavaScript or rewrite settings.
+pub(crate) fn zen_routing_ready(profile: &BrowserProfile, roots: &KnownRoots) -> bool {
+    let Ok(dir) = owned_profile_root(BrowserKind::Zen, profile, roots) else {
+        return false;
+    };
+    let opted_in = read_bounded(&dir.join(MARKER), 1024)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Ownership>(&bytes).ok())
+        .is_some_and(|owner| {
+            owner.zen_routing && owner.appearance_preset == AppearancePreset::BlackCompact
+        });
+    opted_in
+        && read_bounded(&dir.join("user.js"), 4096)
+            .is_ok_and(|bytes| bytes == appearance::zen_routing_preferences().as_bytes())
+        && read_bounded(&dir.join("prefs.js"), 2 * 1024 * 1024)
+            .is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok_and(zen_prefs_match))
+}
+
+fn zen_prefs_match(prefs: &str) -> bool {
+    [
+        ("browser.taskbarTabs.enabled", true),
+        ("zen.window-sync.enabled", false),
+    ]
+    .into_iter()
+    .all(|(key, expected)| {
+        let mut entries = prefs.lines().filter(|line| line.contains(key));
+        entries.next() == Some(format!("user_pref(\"{key}\", {expected});").as_str())
+            && entries.next().is_none()
+    })
 }
 
 #[cfg(test)]
@@ -220,10 +261,7 @@ mod tests {
     }
     #[test]
     fn blank_profiles_are_isolated_and_copy_no_browser_data() {
-        for kind in BrowserKind::ALL
-            .into_iter()
-            .filter(|kind| *kind != BrowserKind::Opera)
-        {
+        for kind in BrowserKind::ALL {
             let fixture = crate::test_support::FixtureDirectory::new();
             let roots = KnownRoots(vec![("%LOCALAPPDATA%", fixture.0.clone())]);
             let profile = create_blank(kind, &roots).unwrap();
@@ -252,6 +290,63 @@ mod tests {
             cleanup(&profile, &fixture.0);
             clean_parents(kind, &roots);
         }
+    }
+    #[test]
+    fn zen_routing_requires_an_opt_in_and_both_saved_preferences() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        let roots = KnownRoots(vec![("%LOCALAPPDATA%", fixture.0.clone())]);
+        let regular = create_blank(BrowserKind::Zen, &roots).unwrap();
+        let profile = create_routing_zen(&roots).unwrap();
+        let ready = |p| crate::runtime::routing_profile(BrowserKind::Zen, p, &roots);
+        let prefs = profile.directory.join("prefs.js");
+        let valid = "user_pref(\"browser.taskbarTabs.enabled\", true);\r\nuser_pref(\"zen.window-sync.enabled\", false);\r\n";
+        assert!(!ready(&profile));
+        fs::write(&prefs, valid).unwrap();
+        assert!(ready(&profile));
+        assert!(!crate::runtime::routing_profile(
+            BrowserKind::Chrome,
+            &profile,
+            &roots
+        ));
+        for invalid in [
+            valid.replace("false", "true"),
+            valid.replace("true", "false"),
+            valid.repeat(2),
+            valid.replace("zen.window-sync.enabled", "zen.window-sync.log"),
+        ] {
+            fs::write(&prefs, invalid).unwrap();
+            assert!(!ready(&profile));
+        }
+        fs::write(&prefs, valid).unwrap();
+        fs::copy(&prefs, regular.directory.join("prefs.js")).unwrap();
+        fs::copy(
+            profile.directory.join("user.js"),
+            regular.directory.join("user.js"),
+        )
+        .unwrap();
+        assert!(!ready(&regular));
+        fs::write(profile.directory.join("user.js"), valid).unwrap();
+        assert!(!ready(&profile));
+        for entry in [&regular, &profile] {
+            fs::remove_file(entry.directory.join("prefs.js")).unwrap();
+            cleanup(entry, &fixture.0);
+        }
+        clean_parents(BrowserKind::Zen, &roots);
+    }
+    #[test]
+    fn opera_profile_markers_never_cross_editions() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        let roots = KnownRoots(vec![("%LOCALAPPDATA%", fixture.0.clone())]);
+        let regular = create_blank(BrowserKind::Opera, &roots).unwrap();
+        assert!(discover(BrowserKind::OperaGx, &roots).is_empty());
+        assert!(owned_profile_root(BrowserKind::OperaGx, &regular, &roots).is_err());
+        let gx = create_blank(BrowserKind::OperaGx, &roots).unwrap();
+        assert!(owned_profile_root(BrowserKind::Opera, &gx, &roots).is_err());
+        assert_ne!(regular.user_data.parent(), gx.user_data.parent());
+        cleanup(&regular, &fixture.0);
+        cleanup(&gx, &fixture.0);
+        fs::remove_dir(root(BrowserKind::OperaGx, &roots).unwrap()).unwrap();
+        clean_parents(BrowserKind::Opera, &roots);
     }
     #[test]
     fn creating_again_does_not_reuse_or_touch_the_first_profile() {
@@ -283,7 +378,7 @@ mod tests {
         clean_parents(BrowserKind::Firefox, &roots);
     }
     #[test]
-    fn unsupported_browsers_and_profile_identifiers_are_rejected() {
+    fn missing_roots_and_invalid_profile_identifiers_are_rejected() {
         assert!(root(BrowserKind::Opera, &KnownRoots(vec![])).is_err());
         for name in [
             "..",

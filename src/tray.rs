@@ -101,7 +101,9 @@ impl UiState {
         self.tray_active
             && self.selection_error.is_none()
             && self.saved.as_ref().is_some_and(|s| {
-                if s.browser_kind == BrowserKind::Firefox && s.web_app_id.is_some() {
+                if self.runtime.is_some()
+                    || (s.browser_kind == BrowserKind::Firefox && s.web_app_id.is_some())
+                {
                     self.runtime.as_ref().is_some_and(Runtime::healthy)
                 } else {
                     self.runtime.is_none()
@@ -110,6 +112,14 @@ impl UiState {
     }
     fn status(&self) -> &'static str {
         match (self.healthy(), self.saved.is_some(), self.runtime.is_some()) {
+            (true, _, true)
+                if self
+                    .saved
+                    .as_ref()
+                    .is_some_and(|s| s.browser_kind == BrowserKind::Zen) =>
+            {
+                "Zen routing active (WIP)"
+            }
             (true, _, true) => "Firefox routing active",
             (true, _, false) => "Ready to launch",
             (false, false, _) => "Choose a browser and profile",
@@ -236,6 +246,17 @@ fn update_buttons() {
             .is_some_and(|state| state.selection_error.is_none())
     });
     let selected = selection().ok();
+    let label = match selected.as_ref() {
+        Some((roots, browser, profile)) if browser.kind == BrowserKind::Zen => {
+            if owned_profiles::zen_routing_ready(profile, roots) {
+                "Native YouTube app with Zen routing (WIP)"
+            } else {
+                "Native YouTube app (launch only)"
+            }
+        }
+        _ => "Native YouTube app",
+    };
+    text(control(NATIVE_MODE), label);
     let native_available = selected.as_ref().is_some_and(|(roots, browser, profile)| {
         browser.kind.gecko()
             && native_app::discover(profile, roots).is_ok_and(|apps| {
@@ -249,9 +270,7 @@ fn update_buttons() {
             SendMessageW(control(NATIVE_MODE), BM_SETCHECK, BST_UNCHECKED as usize, 0);
         }
     }
-    let valid = selected
-        .as_ref()
-        .is_some_and(|(_, browser, _)| readable && browser.kind != BrowserKind::Opera);
+    let valid = readable && selected.is_some();
     let current = selected
         .and_then(|(roots, browser, profile)| selection_record(&roots, &browser, &profile).ok());
     let saved = UI.with(|slot| {
@@ -264,7 +283,7 @@ fn update_buttons() {
         EnableWindow(control(OPEN), saved as i32);
         EnableWindow(
             control(CREATE_BLANK),
-            (readable && chosen_browser().is_ok_and(|(_, b)| b.kind != BrowserKind::Opera)) as i32,
+            (readable && chosen_browser().is_ok()) as i32,
         );
         for id in [TAMPERMONKEY, MASTER_SUITE, EXTENSIONS] {
             EnableWindow(control(id), saved as i32);
@@ -495,10 +514,13 @@ fn save_selection() {
     match result {
         Ok(()) => {
             diagnostics::record(Event::ProfileChanged);
-            text(
-                control(STATUS),
-                "Selection saved to the Rust router only. Verified native Firefox mode enables profile-scoped routing; other choices remain launch-only. No sign-ins or profile data were migrated.",
-            );
+            let status = UI.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .map(UiState::status)
+                    .unwrap_or("Selection saved")
+            });
+            text(control(STATUS), status);
             update_buttons();
             unsafe {
                 SetTimer(window(), HEALTH_TIMER, 1000, None);
@@ -887,9 +909,6 @@ fn wizard_events() {
 fn create_blank_profile() {
     let result = (|| {
         let (roots, browser) = chosen_browser()?;
-        if browser.kind == BrowserKind::Opera {
-            return Err(RouterError::UnsupportedBrowser);
-        }
         if !confirm(&format!(
             "Create a blank YouTube profile for {}?\n\nIt starts empty. No sign-ins, cookies, passwords, extensions or scripts are copied. You can sign into YouTube normally after opening it. Optional add-on setup can be skipped.\n\nThe new profile stays on disk if you cancel settings; existing profiles and windows remain untouched.",
             browser.kind.name()
@@ -1155,21 +1174,7 @@ fn audio_menu() {
         ] {
             AppendMenuW(menu, flags, id, wide(label).as_ptr());
         }
-        let mut point: POINT = mem::zeroed();
-        GetCursorPos(&mut point);
-        let owner = window();
-        SetForegroundWindow(owner);
-        let id = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            0,
-            owner,
-            ptr::null(),
-        );
-        DestroyMenu(menu);
-        PostMessageW(owner, WM_NULL, 0, 0);
+        let id = crate::tray_menu::track(window(), menu);
         if id > 0 {
             action(id as usize);
         }
@@ -1282,7 +1287,7 @@ fn action(id: usize) {
             concat!(
                 "YouTube Router ",
                 env!("CARGO_PKG_VERSION"),
-                "\n\nNative Windows tray/settings, named profiles, optional add-on setup, profile-bound launch shortcuts and extension settings. Optional Windows startup opens the tray only. Native Firefox routing and scoped Ctrl+T/Ctrl+N require a validated YouTube app registration and explicit selection. Hard refresh remains native.\n\nZen and Chromium remain launch-only. Existing browser profiles are not restyled or copied. The .NET router remains separate."
+                "\n\nNative Windows tray/settings, named profiles, optional add-on setup, profile-bound launch shortcuts and extension settings. Optional Windows startup opens the tray only. Routing and Ctrl+T/Ctrl+N require a validated YouTube app and explicit native mode in Firefox or a dedicated Zen routing profile (WIP). Hard refresh stays with your browser. Chromium browsers are launch-only."
             ),
             MB_ICONINFORMATION,
         ),
@@ -1344,7 +1349,6 @@ fn add_tray() -> Result<()> {
     Ok(())
 }
 fn menu() {
-    let handle = window();
     let selected = UI.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -1475,20 +1479,7 @@ fn menu() {
         ] {
             AppendMenuW(menu, MF_STRING, id, wide(label).as_ptr());
         }
-        let mut point: POINT = mem::zeroed();
-        GetCursorPos(&mut point);
-        SetForegroundWindow(handle);
-        let id = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            0,
-            handle,
-            ptr::null(),
-        );
-        DestroyMenu(menu);
-        PostMessageW(handle, WM_NULL, 0, 0);
+        let id = crate::tray_menu::track(window(), menu);
         if id > 0 {
             action(id as usize);
         }
@@ -1504,6 +1495,11 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         return 0;
     }
     match msg {
+        WM_MEASUREITEM | WM_DRAWITEM
+            if wp == 0 && lp != 0 && unsafe { crate::tray_menu::handle(msg, lp) } =>
+        {
+            1
+        }
         activation::HEALTH_MESSAGE if wp == 0 && lp == 0 => UI.with(|slot| {
             slot.try_borrow()
                 .is_ok_and(|s| s.as_ref().is_some_and(UiState::healthy))
@@ -1594,6 +1590,9 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     "Create a blank YouTube profile, or link an existing profile, then save before launching. Optional add-on setup can be skipped.",
                 );
             } else if id == PROFILE && event == CBN_SELCHANGE {
+                unsafe {
+                    SendMessageW(control(NATIVE_MODE), BM_SETCHECK, BST_UNCHECKED as usize, 0);
+                }
                 update_buttons();
                 text(
                     control(STATUS),
@@ -1937,7 +1936,7 @@ fn create_ui() -> Result<HWND> {
             (
                 NATIVE_MODE,
                 "BUTTON",
-                "Native YouTube app (Firefox routing; Zen launch-only)",
+                "Native YouTube app",
                 WS_TABSTOP | BS_AUTOCHECKBOX as u32,
                 20,
                 182,
@@ -2223,8 +2222,7 @@ pub fn check_hidden_ui() -> Result<()> {
                 SendMessageW(control(BROWSER), CB_SETCURSEL, index, 0);
             }
             fill_profiles(None);
-            let expected_create = (browser.kind != BrowserKind::Opera) as i32;
-            if unsafe { IsWindowEnabled(control(CREATE_BLANK)) } != expected_create {
+            if unsafe { IsWindowEnabled(control(CREATE_BLANK)) } == 0 {
                 return Err(RouterError::WindowsFailure);
             }
             if unsafe { SendMessageW(control(PROFILE), CB_GETCOUNT, 0, 0) }
@@ -2238,19 +2236,12 @@ pub fn check_hidden_ui() -> Result<()> {
                     SendMessageW(control(PROFILE), CB_SETCURSEL, 0, 0);
                 }
                 update_buttons();
-                let expected = (browser.kind != BrowserKind::Opera) as i32;
-                if unsafe { IsWindowEnabled(control(SAVE)) } != expected {
+                if unsafe { IsWindowEnabled(control(SAVE)) } == 0 {
                     return Err(RouterError::WindowsFailure);
                 }
                 let (roots, selected, profile) = selection()?;
                 let selected = launch::selection_for(&selected, &profile, &roots)?;
-                if browser.kind == BrowserKind::Opera {
-                    if launch::validate_selection(&selected, &catalog, &roots).unwrap_err()
-                        != RouterError::UnsupportedBrowser
-                    {
-                        return Err(RouterError::WindowsFailure);
-                    }
-                } else {
+                {
                     launch::validate_selection(&selected, &catalog, &roots)?;
                     // Build arguments only; this does not create a browser process.
                     launch::plan(browser, &profile)?;

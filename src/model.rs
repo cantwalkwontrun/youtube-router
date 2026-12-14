@@ -8,17 +8,22 @@ pub enum BrowserKind {
     Chrome,
     Edge,
     Brave,
+    Vivaldi,
     Opera,
+    #[serde(rename = "Opera GX")]
+    OperaGx,
 }
 
 impl BrowserKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Firefox,
         Self::Zen,
         Self::Chrome,
         Self::Edge,
         Self::Brave,
+        Self::Vivaldi,
         Self::Opera,
+        Self::OperaGx,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -27,11 +32,22 @@ impl BrowserKind {
             Self::Chrome => "Chrome",
             Self::Edge => "Edge",
             Self::Brave => "Brave",
+            Self::Vivaldi => "Vivaldi",
             Self::Opera => "Opera",
+            Self::OperaGx => "Opera GX",
         }
     }
     pub fn gecko(self) -> bool {
         matches!(self, Self::Firefox | Self::Zen)
+    }
+    pub fn opera(self) -> bool {
+        matches!(self, Self::Opera | Self::OperaGx)
+    }
+    pub fn experimental(self) -> bool {
+        matches!(self, Self::Brave | Self::Vivaldi) || self.opera()
+    }
+    pub fn app_window(self) -> bool {
+        !self.gecko() && !self.opera()
     }
     pub fn executables(self) -> &'static [&'static str] {
         match self {
@@ -40,7 +56,8 @@ impl BrowserKind {
             Self::Chrome => &["chrome.exe"],
             Self::Edge => &["msedge.exe"],
             Self::Brave => &["brave.exe"],
-            Self::Opera => &["opera.exe", "launcher.exe"],
+            Self::Vivaldi => &["vivaldi.exe"],
+            Self::Opera | Self::OperaGx => &["opera.exe", "launcher.exe"],
         }
     }
     pub fn products(self) -> &'static [&'static str] {
@@ -50,11 +67,9 @@ impl BrowserKind {
             Self::Chrome => &["Google Chrome"],
             Self::Edge => &["Microsoft Edge"],
             Self::Brave => &["Brave", "Brave Browser"],
-            Self::Opera => &[
-                "Opera Internet Browser",
-                "Opera Browser",
-                "Opera GX Internet Browser",
-            ],
+            Self::Vivaldi => &["Vivaldi", "Vivaldi Browser"],
+            Self::Opera => &["Opera Internet Browser", "Opera Browser"],
+            Self::OperaGx => &["Opera GX Internet Browser", "Opera GX Browser"],
         }
     }
     pub fn warning(self) -> &'static str {
@@ -63,16 +78,16 @@ impl BrowserKind {
                 "Ordinary windows by default. Native routing and scoped Ctrl+T/Ctrl+N require a validated YouTube app in this profile and explicit native-mode selection. Hard refresh and other applications remain untouched."
             }
             Self::Zen => {
-                "Ordinary or validated native-app launching. Automatic routing and shortcut interception remain disabled for Zen because synchronised tab ownership is not verified."
+                "Zen routing (WIP) needs a new routing profile and a validated YouTube app. Use Add tab to taskbar on the YouTube homepage, then refresh. Other profiles launch only."
             }
             Self::Chrome | Self::Edge => {
                 "Launch-only: opens an app-style YouTube window. No tab conversion or shortcut interception. Extensions remain those installed in this profile."
             }
-            Self::Brave => {
-                "Experimental app-style launch; browser-specific behaviour requires testing. No routing or input hooks."
+            Self::Brave | Self::Vivaldi => {
+                "WIP: app window and extensions need testing. No automatic tab routing or keyboard shortcuts."
             }
-            Self::Opera => {
-                "Discovery only: launching is disabled because its profile/app-mode behaviour is not verified."
+            Self::Opera | Self::OperaGx => {
+                "WIP: regular window with a Router-created profile only. No automatic tab routing. Profile isolation and extensions need testing."
             }
         }
     }
@@ -157,6 +172,9 @@ mod tests {
             assert!(!kind.warning().is_empty());
         }
         assert!(BrowserKind::Firefox.warning().contains("validated"));
-        assert!(BrowserKind::Opera.warning().contains("disabled"));
+        for kind in BrowserKind::ALL {
+            assert_eq!(kind.experimental(), kind.warning().starts_with("WIP"));
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.name());
+        }
     }
 }

@@ -42,6 +42,7 @@ try {
         New-Item -ItemType Directory -Path $assets -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $projectRoot 'youtube.ico') -Destination $distribution
         Copy-Item -LiteralPath (Join-Path $projectRoot 'assets\waveform-companion.user.js') -Destination $assets
+        Copy-Item -LiteralPath (Join-Path $projectRoot 'assets\onboarding\Roboto-OFL.txt') -Destination $assets
         Copy-Item -LiteralPath (Join-Path $projectRoot 'assets\branding\youtube-master-suite.svg') -Destination $assets
         Copy-Item -LiteralPath (Join-Path $projectRoot 'assets\sponsorblock-settings.json') -Destination $assets
         Copy-Item -LiteralPath (Join-Path $projectRoot 'assets\sponsorblock-recommended-settings.json') -Destination $assets

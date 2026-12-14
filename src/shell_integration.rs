@@ -162,9 +162,6 @@ fn profile_name(id: &str, name: &str, kind: BrowserKind) -> Result<String> {
     if !id_valid(id) {
         return Err(RouterError::InvalidSelection);
     }
-    if kind == BrowserKind::Opera {
-        return Err(RouterError::UnsupportedBrowser);
-    }
     Ok(format!(
         "{PREFIX}{} — {} [{}].lnk",
         kind.name(),
@@ -607,6 +604,53 @@ pub fn remove_owned_profile_shortcuts(id: &str) -> Result<()> {
     remove_profiles_except(&ShellPaths::system()?, id, &[], true)
 }
 
+/// Prepare a launcher for manual pinning. Only a registered Gecko YouTube app
+/// has a verified per-app identity here; never group ordinary browser windows.
+pub fn prepare_taskbar_shortcut() -> Result<PathBuf> {
+    let roots = paths::KnownRoots::system()?;
+    let selection = crate::store::load(&roots)?.ok_or(RouterError::InvalidSelection)?;
+    let id = selection
+        .web_app_id
+        .as_deref()
+        .filter(|_| selection.browser_kind.gecko())
+        .ok_or(RouterError::NativeRegistrationInvalid)?;
+    let catalog = crate::discovery::discover(&roots);
+    let (browser, profile) = crate::launch::validate_selection(&selection, &catalog, &roots)?;
+    let app = crate::native_app::validate(browser, profile, id, &roots)?;
+    let mut paths = ShellPaths::system()?;
+    paths
+        .executable
+        .set_file_name("YouTubeWindowRouterRust.exe");
+    paths::no_redirected_ancestors(&paths.executable)?;
+    if !paths.executable.is_file() {
+        return Err(RouterError::StorageUnavailable);
+    }
+    let output = roots
+        .prototype_directory()?
+        .join("Taskbar")
+        .join("YouTube Router.lnk");
+    prepare_taskbar_link(&paths, &output, &app)?;
+    Ok(output)
+}
+
+fn prepare_taskbar_link(
+    paths: &ShellPaths,
+    output: &Path,
+    app: &crate::native_app::NativeApp,
+) -> Result<()> {
+    let native = read_link(&app.shortcut)?;
+    if !crate::extensions::uuid(&app.id) || !native.app_id.eq_ignore_ascii_case(&app.id) {
+        return Err(RouterError::NativeRegistrationInvalid);
+    }
+    let spec = LinkSpec {
+        arguments: Vec::new(),
+        description: "YouTube Router — Manage profiles and launchers from the tray.".into(),
+        app_id: native.app_id,
+        icon: paths.icon(None)?,
+    };
+    ensure_link(output, paths, &spec)
+}
+
 pub fn create_manager_start_shortcut() -> Result<()> {
     let paths = ShellPaths::system()?;
     let spec = LinkSpec {
@@ -672,7 +716,10 @@ mod tests {
         assert_eq!(safe_name("../\\"), "Profile");
         assert!(safe_name(&"x".repeat(100)).chars().count() <= 48);
         assert!(profile_name("../profile", "Test", BrowserKind::Firefox).is_err());
-        assert!(profile_name(ID, "Test", BrowserKind::Opera).is_err());
+        assert_ne!(
+            profile_name(ID, "Test", BrowserKind::Opera).unwrap(),
+            profile_name(ID, "Test", BrowserKind::OperaGx).unwrap()
+        );
         assert!(
             profile_name(ID, "Test", BrowserKind::Zen)
                 .unwrap()
@@ -698,6 +745,36 @@ mod tests {
         assert!(paths.desktop.join(&filename).is_file());
         remove_profiles_except(&paths, ID, &[], true).unwrap();
         assert!(!paths.desktop.join(filename).exists());
+        cleanup(&fixture.0);
+    }
+
+    #[test]
+    fn taskbar_link_keeps_router_launch_and_matches_only_the_registered_app() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        let paths = fixture_paths(&fixture.0);
+        let app = crate::native_app::NativeApp {
+            id: "01234567-89ab-cdef-0123-456789abcdef".into(),
+            start_url: "https://www.youtube.com/".into(),
+            shortcut: paths.programs.join("YouTube.lnk"),
+        };
+        let mut native = startup_spec(&paths).unwrap();
+        native.app_id = app.id.clone();
+        write_link(&app.shortcut, &paths, &native).unwrap();
+        let original = fs::read(&app.shortcut).unwrap();
+        let output = fixture.0.join("Taskbar").join("YouTube Router.lnk");
+        fs::write(fixture.0.join("youtube.ico"), b"fixture").unwrap();
+        prepare_taskbar_link(&paths, &output, &app).unwrap();
+        prepare_taskbar_link(&paths, &output, &app).unwrap();
+        let link = read_link(&output).unwrap();
+        assert_eq!(link.app_id, app.id);
+        assert_eq!(link.target, paths.executable);
+        assert_eq!(link.icon, paths.icon(None).unwrap());
+        assert!(link.arguments.is_empty());
+        assert!(prepare_taskbar_link(&paths, &app.shortcut, &app).is_err());
+        assert_eq!(fs::read(&app.shortcut).unwrap(), original);
+        let mut wrong = app;
+        wrong.id = "11234567-89ab-cdef-0123-456789abcdef".into();
+        assert!(prepare_taskbar_link(&paths, &output, &wrong).is_err());
         cleanup(&fixture.0);
     }
 
