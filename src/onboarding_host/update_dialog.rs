@@ -23,6 +23,10 @@ fn document(current: &str, next: &str, notes: &str) -> String {
                 include_bytes!("../../assets/onboarding/roboto-latin-wght-normal.woff2"),
             ),
         )
+        .replace(
+            "{{ROUTER_LOGO}}",
+            include_str!("../../assets/branding/router-tray.svg"),
+        )
         .replace("{{RELEASE}}", &json)
 }
 
@@ -207,6 +211,7 @@ mod tests {
     fn release_text_cannot_insert_markup() {
         let page = document("v1", "v2", "</script><img src=x>\n\n  \"quotes\"");
         assert!(!page.contains("<img"));
+        assert!(page.contains(include_str!("../../assets/branding/router-tray.svg")));
         assert!(page.contains("\\u003c/script>"));
     }
     #[test]

@@ -11,8 +11,9 @@
 :root{color-scheme:dark;font:15px/1.5 Roboto,"Segoe UI",sans-serif;color:#f7f7f8;background:#19191c}
 body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:auto}
 header{padding:24px 28px 22px;display:flex;align-items:center;gap:18px;background:radial-gradient(ellipse at top left,#372025,transparent 72%)}
-.emblem{width:60px;height:60px;flex:none;display:grid;place-items:center;border-radius:18px;background:linear-gradient(145deg,#ff4940,#d60a34);box-shadow:inset 0 1px #ffffff38,0 6px 20px #a7092426}
-svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.emblem{width:58px;height:58px;flex:none}
+.emblem svg{display:block;width:100%;height:100%}
+svg:not(.emblem svg){fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 h1{font:700 29px/1.18 "YouTube Sans",Roboto,sans-serif;letter-spacing:-.7px;margin:0 0 6px}
 .versions{display:flex;align-items:center;gap:9px;color:#c6c4ca;font-size:14px;font-variant-numeric:tabular-nums}
 .versions strong{color:#ff9596;font-weight:650}
@@ -35,11 +36,7 @@ button:active{filter:brightness(.88)}
 </head>
 <body>
 <header>
-<div class="emblem" aria-hidden="true">
-<svg width="38" height="38" viewBox="0 0 36 36" stroke-width="2.2">
-<path d="M27.8 18a11 11 0 1 1-11-11M17 23V13m-4 4 4-4 4 4"/>
-<path fill="currentColor" stroke="none" d="M26 1c1.2 5.8 2.2 6.8 8 8-5.8 1.2-6.8 2.2-8 8-1.2-5.8-2.2-6.8-8-8 5.8-1.2 6.8-2.2 8-8Z"/>
-</svg></div>
+<div class="emblem" aria-hidden="true">{{ROUTER_LOGO}}</div>
 <div><h1>What's new</h1>
 <div class="versions"><span id="current"></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg><strong id="next"></strong></div></div>
 </header>
