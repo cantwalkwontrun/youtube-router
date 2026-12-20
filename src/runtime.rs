@@ -411,12 +411,24 @@ impl Runtime {
                         });
                     }
                     if let Some((source, url, before, deadline)) = &pending {
-                        let verified = natives.iter().any(|(window, page)| {
+                        let mut converted = natives.iter().filter(|(window, page)| {
                             window.process == source.process
                                 && window.process_created == source.process_created
                                 && !before.contains(window)
                                 && routing::same_page(page, url)
                         });
+                        let target = converted.next();
+                        let verified = target.is_some();
+                        if let Some((window, _)) = target
+                            && converted.next().is_none()
+                        {
+                            crate::owned_windows::converted(
+                                *window,
+                                &worker_executable,
+                                &app.id,
+                                selection.browser_kind,
+                            );
+                        }
                         let source_changed = !identities.contains(source)
                             || automation
                                 .inspect(source.handle, true)

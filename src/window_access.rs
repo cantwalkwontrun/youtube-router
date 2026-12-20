@@ -132,6 +132,8 @@ pub struct PageEvidence {
 #[derive(Clone, Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchEvidence {
+    #[serde(skip)]
+    pub(crate) tabs: usize,
     pub expected_origin: bool,
     pub source: &'static str,
     pub visible_documents: usize,
@@ -357,6 +359,9 @@ impl Automation {
                         }
                     }
                     continue; // Page content cannot impersonate browser chrome.
+                }
+                if kind == UIA_TabItemControlTypeId {
+                    evidence.tabs += 1;
                 }
                 if firefox
                     && visible

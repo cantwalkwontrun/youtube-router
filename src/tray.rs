@@ -55,6 +55,7 @@ const EXTENSION_MENU: usize = 1000;
 const SETTINGS: usize = 201;
 const ABOUT: usize = 202;
 const EXIT: usize = 203;
+const STOP_ONLY: usize = 218;
 const MANAGER_MENU: usize = 204;
 const HEALTH_TIMER: usize = 1;
 const AUDIO: usize = 205;
@@ -635,7 +636,7 @@ fn defer_action(id: usize) -> bool {
             return false;
         }
         // Exiting takes priority over another click while WebView2 is busy.
-        if state.pending_action != Some(EXIT) {
+        if !matches!(state.pending_action, Some(EXIT | STOP_ONLY)) {
             state.pending_action = Some(id);
         }
         true
@@ -1513,9 +1514,10 @@ fn action(id: usize) {
             ),
             MB_ICONINFORMATION,
         ),
-        EXIT => unsafe {
+        EXIT | STOP_ONLY => unsafe {
             activation::unmark_window(window());
             DestroyWindow(window());
+            crate::owned_windows::finish(id == EXIT);
         },
         HIDE_WINDOW => unsafe {
             ShowWindow(window(), SW_HIDE);
@@ -1640,7 +1642,7 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 .is_ok_and(|s| s.as_ref().is_some_and(UiState::healthy))
         }) as isize,
         activation::STOP_MESSAGE if wp == 0 && lp == 0 => unsafe {
-            PostMessageW(handle, WM_COMMAND, EXIT, 0) as isize
+            PostMessageW(handle, WM_COMMAND, STOP_ONLY, 0) as isize
         },
         activation::ACTIVATE_MESSAGE if wp == 0 && lp == 0 => {
             action(OPEN);

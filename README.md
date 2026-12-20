@@ -168,8 +168,11 @@ playback bugs. Startup is opt-in for new installations. No system service is ins
    a real browser can change focus and update the selected browser profile.
 5. Later desktop launches open YouTube directly. Use tray **Setup and settings…**
    to revisit the wizard; **Change setup** starts new choices without removing
-   existing profiles. Closing setup hides it and retains saved progress. Exiting
-   the router does not close browser windows.
+   existing profiles. Closing setup hides it and retains saved progress.
+   Tray **Exit** asks verified YouTube windows opened during this Router session
+   to close. It never kills the browser. Pre-existing windows, setup pages and
+   windows whose ownership is unclear stay open. Updates and `--stop` stop
+   Router without closing browser windows.
 
 The wizard uses the installed Microsoft Edge WebView2 Runtime, not the Edge
 browser or a remote website. Its HTML, styles and scripts are embedded locally;

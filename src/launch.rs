@@ -130,7 +130,10 @@ pub fn launch(selection: &BrowserSelection, roots: &KnownRoots) -> Result<()> {
     let catalog = discovery::discover(roots);
     let (browser, profile) = validate_selection(selection, &catalog, roots)?;
     let plan = selected_plan(selection, browser, profile, roots)?;
-    spawn_plan(plan)
+    let watch = crate::owned_windows::Watch::before(selection, browser, profile);
+    let child = spawn_plan(plan)?;
+    watch.started(child);
+    Ok(())
 }
 
 pub fn setup_plan(
@@ -162,10 +165,10 @@ pub fn launch_setup(
     let mut ordinary = selection.clone();
     ordinary.web_app_id = None;
     let (browser, profile) = validate_selection(&ordinary, &catalog, roots)?;
-    spawn_plan(setup_plan(browser, profile, action)?)
+    spawn_plan(setup_plan(browser, profile, action)?).map(drop)
 }
 
-fn spawn_plan(plan: LaunchPlan) -> Result<()> {
+fn spawn_plan(plan: LaunchPlan) -> Result<std::process::Child> {
     Command::new(plan.executable)
         .args(plan.arguments)
         .stdin(Stdio::null())
@@ -173,8 +176,7 @@ fn spawn_plan(plan: LaunchPlan) -> Result<()> {
         .stderr(Stdio::null())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|_| RouterError::BrowserUnavailable)?;
-    Ok(())
+        .map_err(|_| RouterError::BrowserUnavailable)
 }
 
 pub fn selected_plan(
@@ -220,7 +222,7 @@ pub fn launch_extension(
             launch.arguments.push(page.into());
         }
     }
-    spawn_plan(launch)
+    spawn_plan(launch).map(drop)
 }
 
 #[cfg(test)]

@@ -39,6 +39,24 @@ unsafe extern "system" {
         returned: *mut u32,
     ) -> i32;
 }
+pub(crate) fn uses_profile(
+    window: window_access::WindowIdentity,
+    profile: &Path,
+    gecko: bool,
+) -> bool {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, window.process);
+        if handle.is_null() {
+            return false;
+        }
+        let matches = times(handle)
+            .is_some_and(|(birth, exit)| birth == window.process_created && exit == 0)
+            && profile_matches(handle, profile, gecko);
+        CloseHandle(handle);
+        matches
+    }
+}
+
 fn profile_matches(handle: HANDLE, profile: &Path, gecko: bool) -> bool {
     let mut required = 0;
     unsafe { NtQueryInformationProcess(handle, 60, std::ptr::null_mut(), 0, &mut required) };

@@ -1,6 +1,6 @@
 [package]
 name = "youtube-window-router-rust"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -40,6 +40,9 @@ windows = { version = "=0.62.2", features = [
   "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant",
   "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem",
 ] }
+
+[dev-dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_StationsAndDesktops"] }
 
 [profile.release]
 opt-level = "s"

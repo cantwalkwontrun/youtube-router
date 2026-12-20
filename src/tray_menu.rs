@@ -7,9 +7,9 @@ use windows_sys::Win32::{
     UI::{Accessibility::*, Controls::*, HiDpi::*, WindowsAndMessaging::*},
 };
 
-const SURFACE: COLORREF = 0x1c1c1c;
-const HOVER: COLORREF = 0x363636;
-const RULE: COLORREF = 0x393939;
+const SURFACE: COLORREF = 0x202020;
+const HOVER: COLORREF = 0x383838;
+const RULE: COLORREF = 0x353535;
 const TEXT: COLORREF = 0xf4f4f4;
 const ICON: COLORREF = 0xdddddd;
 const MUTED: COLORREF = 0x999999;
@@ -101,6 +101,8 @@ impl Popup {
 }
 
 struct Row {
+    first: bool,
+    last: bool,
     label: Vec<u16>,
     glyph: u16,
     separator: bool,
@@ -239,7 +241,8 @@ impl Theme {
             if SetMenuInfo(menu, &info) == 0 {
                 return;
             }
-            for position in 0..GetMenuItemCount(menu) {
+            let count = GetMenuItemCount(menu);
+            for position in 0..count {
                 let mut label = vec![0u16; 512];
                 let mut item = MENUITEMINFOW {
                     cbSize: size_of::<MENUITEMINFOW>() as u32,
@@ -258,6 +261,8 @@ impl Theme {
                 }
                 let separator = item.fType & MFT_SEPARATOR != 0;
                 self.rows.push(Row {
+                    first: position == 0,
+                    last: position == count - 1,
                     label,
                     glyph: item.dwItemData as u16,
                     status: item.wID == 0 && !submenu && !separator,
@@ -295,12 +300,65 @@ impl Theme {
             }
         }
         item.itemWidth = (rect.right + self.px(90)).clamp(self.px(256), self.px(440)) as u32;
-        item.itemHeight = (self.height.max(rect.bottom) + self.px(10)).max(self.px(if row.status {
-            38
-        } else {
-            34
-        })) as u32;
+        let padding = self.px(5) * (i32::from(row.first) + i32::from(row.last));
+        item.itemHeight =
+            ((self.height.max(rect.bottom) + self.px(10)).max(self.px(34)) + padding) as u32;
     }
+
+    fn outline(&self, width: i32, height: i32) -> HRGN {
+        // Inset the native one-pixel menu frame. GDI excludes the far edge.
+        unsafe { CreateRoundRectRgn(1, 1, width, height, self.px(20), self.px(20)) }
+    }
+
+    fn round_popups(&self) {
+        // Windows can buffer WM_DRAWITEM in a memory DC with no HWND. Find
+        // the native popup frames on this menu thread instead.
+        unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> i32 {
+            unsafe { (&*(data as *const Theme)).round_popup(hwnd) };
+            1
+        }
+        unsafe {
+            EnumThreadWindows(
+                windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+                Some(visit),
+                self as *const _ as LPARAM,
+            );
+        }
+    }
+
+    fn round_popup(&self, hwnd: HWND) {
+        unsafe {
+            let mut class = [0u16; 16];
+            if hwnd.is_null()
+                || GetClassNameW(hwnd, class.as_mut_ptr(), 16) != 6
+                || !class[..6].iter().copied().eq("#32768".encode_utf16())
+            {
+                return;
+            }
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return;
+            }
+            let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+            let mut bounds = RECT::default();
+            if w <= 2
+                || h <= 2
+                || (GetWindowRgnBox(hwnd, &mut bounds) == COMPLEXREGION
+                    && bounds.left == 1
+                    && bounds.top == 1
+                    && bounds.right == w - 1
+                    && bounds.bottom == h - 1)
+            {
+                return;
+            }
+            let region = self.outline(w, h);
+            // On success Windows owns the region until the popup is destroyed.
+            if !region.is_null() && SetWindowRgn(hwnd, region, 1) == 0 {
+                DeleteObject(region);
+            }
+        }
+    }
+
     fn draw(&self, row: &Row, item: &DRAWITEMSTRUCT) {
         let dc = item.hDC;
         let mut rect = item.rcItem;
@@ -322,19 +380,21 @@ impl Theme {
                 SetDCBrushColor(dc, RULE);
                 FillRect(dc, &rect, brush);
             } else {
+                if row.first {
+                    rect.top += self.px(5);
+                }
+                if row.last {
+                    rect.bottom -= self.px(5);
+                }
                 if hover {
-                    SelectObject(dc, brush);
-                    SelectObject(dc, GetStockObject(NULL_PEN));
                     SetDCBrushColor(dc, HOVER);
-                    RoundRect(
-                        dc,
-                        rect.left + self.px(5),
-                        rect.top + self.px(1),
-                        rect.right - self.px(5),
-                        rect.bottom - self.px(1),
-                        self.px(12),
-                        self.px(12),
-                    );
+                    let highlight = RECT {
+                        left: rect.left + self.px(6),
+                        top: rect.top + self.px(1),
+                        right: rect.right - self.px(6),
+                        bottom: rect.bottom - self.px(1),
+                    };
+                    FillRect(dc, &highlight, brush);
                 }
                 let foreground = if row.status {
                     STATUS
@@ -408,6 +468,9 @@ pub(super) unsafe fn handle(msg: u32, lp: LPARAM) -> bool {
                 let Some(row) = theme.rows.get(item.itemData.wrapping_sub(1)) else {
                     return false;
                 };
+                if row.first {
+                    theme.round_popups();
+                }
                 theme.draw(row, item);
                 if row.submenu {
                     // USER32 paints a second (black) arrow after WM_DRAWITEM.
@@ -424,11 +487,76 @@ pub(super) unsafe fn handle(msg: u32, lp: LPARAM) -> bool {
     })
 }
 
+// Anchor the edge nearest the taskbar, not the cursor inside it.
+fn anchor(point: &mut POINT, work: RECT, gap: i32) -> u32 {
+    let mut flags = TPM_WORKAREA;
+    if point.y >= work.bottom {
+        point.y = work.bottom - gap;
+        flags |= TPM_BOTTOMALIGN;
+    } else if point.y < work.top {
+        point.y = work.top + gap;
+    }
+    if point.x >= work.right {
+        point.x = work.right - gap;
+        flags |= TPM_RIGHTALIGN;
+    } else if point.x < work.left {
+        point.x = work.left + gap;
+    }
+    flags
+}
+
+fn popup_position(point: &mut POINT) -> u32 {
+    unsafe {
+        let monitor = MonitorFromPoint(*point, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return TPM_WORKAREA;
+        }
+        let mut work = info.rcWork;
+        // Auto-hide can leave the entire monitor in rcWork while the bar is visible.
+        let bar = GetAncestor(WindowFromPoint(*point), GA_ROOT);
+        let mut r = RECT::default();
+        let mut gap = 6;
+        if !bar.is_null()
+            && matches!(
+                crate::window_access::class(bar as usize).as_str(),
+                "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            )
+            && GetWindowRect(bar, &mut r) != 0
+        {
+            gap = (6 * GetDpiForWindow(bar).max(96) as i32 + 48) / 96;
+            let screen = info.rcMonitor;
+            if r.right - r.left > r.bottom - r.top {
+                if r.top - screen.top < screen.bottom - r.bottom {
+                    work.top = work.top.max(r.bottom);
+                } else {
+                    work.bottom = work.bottom.min(r.top);
+                }
+            } else if r.left - screen.left < screen.right - r.right {
+                work.left = work.left.max(r.right);
+            } else {
+                work.right = work.right.min(r.left);
+            }
+        }
+        anchor(point, work, gap)
+    }
+}
+
 /// Takes ownership of a freshly constructed popup and its submenus.
 pub(super) fn track(owner: HWND, menu: Popup) -> i32 {
     unsafe {
         let mut point: POINT = mem::zeroed();
         GetCursorPos(&mut point);
+        let position = popup_position(&mut point);
+        track_at(owner, menu, point, position)
+    }
+}
+
+fn track_at(owner: HWND, menu: Popup, point: POINT, position: u32) -> i32 {
+    unsafe {
         SetForegroundWindow(owner);
         let themed = !high_contrast()
             && ACTIVE.with(|slot| {
@@ -444,7 +572,7 @@ pub(super) fn track(owner: HWND, menu: Popup) -> i32 {
             });
         let id = TrackPopupMenu(
             menu.0,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | position,
             point.x,
             point.y,
             0,
@@ -461,8 +589,58 @@ pub(super) fn track(owner: HWND, menu: Popup) -> i32 {
 }
 
 #[cfg(test)]
+mod popup_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popup_clears_each_taskbar_edge_on_a_secondary_monitor() {
+        let work = RECT {
+            left: -1880,
+            top: 40,
+            right: -40,
+            bottom: 1040,
+        };
+        for (x, y, expected_x, expected_y, alignment) in [
+            (-200, 1060, -200, 1034, TPM_BOTTOMALIGN),
+            (-200, 20, -200, 46, 0),
+            (-1900, 500, -1874, 500, 0),
+            (-20, 500, -46, 500, TPM_RIGHTALIGN),
+            (-200, 500, -200, 500, 0),
+        ] {
+            let mut point = POINT { x, y };
+            assert_eq!(anchor(&mut point, work, 6), TPM_WORKAREA | alignment);
+            assert_eq!((point.x, point.y), (expected_x, expected_y));
+        }
+    }
+
+    #[test]
+    fn popup_outline_clips_corners_but_keeps_the_content() {
+        for dpi in [96, 144, 192] {
+            let theme = Theme::new(dpi).unwrap();
+            let (w, h) = (theme.px(256), theme.px(80));
+            unsafe {
+                let region = theme.outline(w, h);
+                assert!(!region.is_null());
+                let mut bounds = RECT::default();
+                assert_eq!(GetRgnBox(region, &mut bounds), COMPLEXREGION);
+                assert_eq!(
+                    (bounds.left, bounds.top, bounds.right, bounds.bottom),
+                    (1, 1, w - 1, h - 1)
+                );
+                for x in [2, w - 3] {
+                    for y in [2, h - 3] {
+                        assert_eq!(PtInRegion(region, x, y), 0);
+                    }
+                    assert_ne!(PtInRegion(region, x, h / 2), 0);
+                }
+                assert_ne!(PtInRegion(region, w / 2, 2), 0);
+                DeleteObject(region);
+            }
+        }
+    }
 
     #[test]
     fn tray_and_flyouts_have_supported_icons_and_bounded_width() {
@@ -573,6 +751,8 @@ mod tests {
             for dpi in [96, 144, 192] {
                 let theme = Theme::new(dpi).unwrap();
                 let mut row = Row {
+                    first: false,
+                    last: false,
                     label: "A && B".encode_utf16().collect(),
                     glyph: Glyph::Profile as u16,
                     status: false,
@@ -601,6 +781,7 @@ mod tests {
                     draw.itemState = state;
                     theme.draw(&row, &draw);
                     assert_eq!(GetPixel(dc, 1, 1), SURFACE);
+                    assert_eq!(GetPixel(dc, theme.px(6), theme.px(1)), colour);
                     assert_eq!(GetPixel(dc, theme.px(9), draw.rcItem.bottom / 2), colour);
                     for (left, right, ink) in [
                         (theme.px(12), theme.px(34), true),

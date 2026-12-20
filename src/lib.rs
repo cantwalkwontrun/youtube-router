@@ -13,6 +13,7 @@ pub mod onboarding;
 pub mod onboarding_check;
 pub mod onboarding_host;
 pub mod owned_profiles;
+mod owned_windows;
 pub mod paths;
 pub mod process_tree;
 pub mod profile_management;

@@ -13,7 +13,7 @@ Windows builds are unsigned. Download the ZIP and its matching SHA-256 file from
 the same release. Compare the checksum before extracting the archive:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\YouTube-Router-v0.3.1-win-x64.zip
+Get-FileHash -Algorithm SHA256 -LiteralPath .\YouTube-Router-v0.3.2-win-x64.zip
 ```
 
 A checksum detects a corrupt or mismatched download. It is not a publisher signature.
