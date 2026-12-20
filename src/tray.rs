@@ -1187,6 +1187,11 @@ enum UpdateJob {
         std::thread::JoinHandle<Option<Option<updates::Release>>>,
         bool,
     ),
+    Opening,
+    Offer(
+        updates::Release,
+        Box<onboarding_host::update_dialog::Dialog>,
+    ),
     Installing(std::process::Child),
 }
 thread_local! {
@@ -1231,6 +1236,23 @@ fn poll_updates() {
                 check_updates(false);
             }
         }
+        Some(UpdateJob::Opening) => {
+            JOB.with(|slot| slot.replace(Some(UpdateJob::Opening)));
+        }
+        Some(UpdateJob::Offer(release, dialog)) => {
+            let Some(install) = dialog.decision() else {
+                JOB.with(|slot| slot.replace(Some(UpdateJob::Offer(release, dialog))));
+                return;
+            };
+            drop(dialog);
+            if install {
+                if let Some(child) = updates::install(&release) {
+                    JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child))));
+                } else {
+                    message("Unable to start the updater.", MB_ICONWARNING);
+                }
+            }
+        }
         Some(UpdateJob::Installing(mut child)) => {
             match child.try_wait() {
                 Ok(None) => JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child)))),
@@ -1254,16 +1276,27 @@ fn poll_updates() {
             }
             match result {
                 Some(Some(release)) if manual => {
-                    if confirm(&format!(
-                        "YouTube Router {} is available (installed: v{}).\n\n{}\n\nDownload and install from GitHub? This restarts only Router and ends any active waveform scan.",
-                        release.tag,
-                        env!("CARGO_PKG_VERSION"),
-                        release.notes
-                    )) {
-                        if let Some(child) = updates::install(&release) {
-                            JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child))));
-                        } else {
-                            message("Unable to start the updater.", MB_ICONWARNING);
+                    JOB.with(|slot| slot.replace(Some(UpdateJob::Opening)));
+                    let Some(_guard) = WizardActivity::begin() else {
+                        JOB.with(|slot| slot.take());
+                        return;
+                    };
+                    match onboarding_host::update_dialog::Dialog::new(
+                        window(),
+                        &release.tag,
+                        &release.notes,
+                    ) {
+                        Ok(dialog) => {
+                            JOB.with(|slot| {
+                                slot.replace(Some(UpdateJob::Offer(release, Box::new(dialog))))
+                            });
+                        }
+                        Err(_) => {
+                            JOB.with(|slot| slot.take());
+                            message(
+                                "Could not display the update. Check Microsoft Edge WebView2 Runtime or download the release from GitHub.",
+                                MB_ICONWARNING,
+                            );
                         }
                     }
                 }
@@ -1686,6 +1719,10 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             }
             0
         }
+        onboarding_host::update_dialog::UPDATE_RESPONSE => {
+            poll_updates();
+            0
+        }
         WM_TIMER if wp == UPDATE_TIMER => {
             poll_updates();
             0
@@ -1785,6 +1822,8 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             0
         }
         WM_DESTROY => {
+            let job = JOB.with(|slot| slot.take());
+            drop(job);
             activation::unmark_window(handle);
             let wizard = UI.with(|slot| {
                 slot.borrow_mut()

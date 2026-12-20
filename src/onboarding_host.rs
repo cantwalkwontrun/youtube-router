@@ -170,52 +170,38 @@ pub struct WizardHost {
     _apartment: Apartment,
 }
 
-impl WizardHost {
-    pub fn new(parent: HWND, roots: KnownRoots) -> Result<Self, String> {
-        let data_directory = roots
-            .prototype_directory()
-            .map_err(|error| error.message().to_string())?
-            .join("onboarding-webview");
-        Self::build(parent, data_directory, Some(Controller::new(roots)), None)
-    }
+pub(crate) mod update_dialog;
 
-    /// A no-effects presentation fixture: no discovery, profile or browser actions.
-    pub fn fixture(parent: HWND, snapshot: Value, data_directory: PathBuf) -> Result<Self, String> {
-        Self::build(parent, data_directory, None, Some(snapshot))
+fn local_view(
+    parent: HWND,
+    data_directory: PathBuf,
+    html: &str,
+    background: wry::RGBA,
+    callback: impl Fn(&str, &str, &str) + 'static,
+) -> Result<(WebView, WebContext, Apartment), String> {
+    if unsafe { IsWindow(parent) } == 0 || html.len() >= 2 * 1024 * 1024 {
+        return Err("The setup window could not be initialised.".into());
     }
-
-    fn build(
-        parent: HWND,
-        data_directory: PathBuf,
-        controller: Option<Controller>,
-        fixture_snapshot: Option<Value>,
-    ) -> Result<Self, String> {
-        if unsafe { IsWindow(parent) } == 0 || HTML.len() >= 2 * 1024 * 1024 {
-            return Err("The setup window could not be initialised.".into());
-        }
-        let data_directory = paths::normalise(&data_directory.to_string_lossy())
-            .map_err(|error| error.message().to_string())?;
-        paths::no_redirected_ancestors(&data_directory)
-            .map_err(|error| error.message().to_string())?;
-        std::fs::create_dir_all(&data_directory)
-            .map_err(|_| "The isolated setup view could not be created.".to_string())?;
-        paths::no_redirected_ancestors(&data_directory)
-            .map_err(|error| error.message().to_string())?;
-        let apartment = Apartment::new()?;
-        let mut context = WebContext::new(Some(data_directory));
-        let (sender, receiver) = sync_channel(MAX_PENDING_MESSAGES);
-        let parent_handle = NativeParent(parent);
-        let mut client = windows_sys::Win32::Foundation::RECT::default();
-        if unsafe { GetClientRect(parent, &mut client) } == 0 {
-            return Err("The setup window dimensions are unavailable.".into());
-        }
-        let initial_navigation = Rc::new(Cell::new(true));
-        let embedded_uri = Rc::new(embedded_document_uri(&HTML));
-        let navigation_uri = embedded_uri.clone();
-        let webview = WebViewBuilder::new_with_web_context(&mut context)
-            .with_html(HTML.as_str())
+    let data_directory = paths::normalise(&data_directory.to_string_lossy())
+        .map_err(|error| error.message().to_string())?;
+    paths::no_redirected_ancestors(&data_directory).map_err(|error| error.message().to_string())?;
+    std::fs::create_dir_all(&data_directory)
+        .map_err(|_| "The isolated setup view could not be created.".to_string())?;
+    paths::no_redirected_ancestors(&data_directory).map_err(|error| error.message().to_string())?;
+    let apartment = Apartment::new()?;
+    let mut context = WebContext::new(Some(data_directory));
+    let parent_handle = NativeParent(parent);
+    let mut client = windows_sys::Win32::Foundation::RECT::default();
+    if unsafe { GetClientRect(parent, &mut client) } == 0 {
+        return Err("The setup window dimensions are unavailable.".into());
+    }
+    let initial_navigation = Rc::new(Cell::new(true));
+    let embedded_uri = Rc::new(embedded_document_uri(html));
+    let navigation_uri = embedded_uri.clone();
+    let webview = WebViewBuilder::new_with_web_context(&mut context)
+            .with_html(html)
             .with_bounds(bounds(client.right.max(1), client.bottom.max(1))?)
-            .with_background_color((13, 15, 22, 255))
+            .with_background_color(background)
             .with_incognito(true)
             .with_devtools(false)
             .with_clipboard(false)
@@ -239,9 +225,47 @@ impl WizardHost {
             .with_download_started_handler(|_, _| false)
             .with_drag_drop_handler(|_| true)
             .with_ipc_handler(move |request| {
-                let Some(message) =
-                    local_message(&request.uri().to_string(), request.body().as_bytes(), Some(&embedded_uri))
-                else {
+                let source = request.uri().to_string();
+                if source == "about:blank" || source == *embedded_uri {
+                    callback(&source, request.body(), &embedded_uri);
+                }
+            })
+            .build_as_child(&parent_handle)
+            .map_err(|_| {
+                "The modern setup window could not start. Check that Microsoft Edge WebView2 Runtime is installed, or open advanced settings.".to_string()
+            })?;
+    harden_webview(&webview)?;
+    Ok((webview, context, apartment))
+}
+
+impl WizardHost {
+    pub fn new(parent: HWND, roots: KnownRoots) -> Result<Self, String> {
+        let data_directory = roots
+            .prototype_directory()
+            .map_err(|error| error.message().to_string())?
+            .join("onboarding-webview");
+        Self::build(parent, data_directory, Some(Controller::new(roots)), None)
+    }
+
+    /// A no-effects presentation fixture: no discovery, profile or browser actions.
+    pub fn fixture(parent: HWND, snapshot: Value, data_directory: PathBuf) -> Result<Self, String> {
+        Self::build(parent, data_directory, None, Some(snapshot))
+    }
+
+    fn build(
+        parent: HWND,
+        data_directory: PathBuf,
+        controller: Option<Controller>,
+        fixture_snapshot: Option<Value>,
+    ) -> Result<Self, String> {
+        let (sender, receiver) = sync_channel(MAX_PENDING_MESSAGES);
+        let (webview, context, apartment) = local_view(
+            parent,
+            data_directory,
+            &HTML,
+            (13, 15, 22, 255),
+            move |source, body, uri| {
+                let Some(message) = local_message(source, body.as_bytes(), Some(uri)) else {
                     return;
                 };
                 if sender.try_send(message).is_ok() {
@@ -249,12 +273,8 @@ impl WizardHost {
                     // RefCell from a WebView callback.
                     unsafe { PostMessageW(parent, HOST_MESSAGE, 0, 0) };
                 }
-            })
-            .build_as_child(&parent_handle)
-            .map_err(|_| {
-                "The modern setup window could not start. Check that Microsoft Edge WebView2 Runtime is installed, or open advanced settings.".to_string()
-            })?;
-        harden_webview(&webview)?;
+            },
+        )?;
         Ok(Self {
             webview,
             _context: context,
@@ -402,28 +422,32 @@ impl WizardHost {
     /// Native WebView2 PNG capture, with no desktop capture or browser launch.
     /// The UI message loop must continue pumping until `take_result` completes.
     pub fn capture_preview(&self) -> Result<CapturePreview, String> {
-        let stream = unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) }
-            .map_err(|_| "The setup preview could not be allocated.".to_string())?;
-        let state = Rc::new(RefCell::new(None));
-        let callback_state = state.clone();
-        let callback_stream = stream.clone();
-        let callback = CapturePreviewCompletedHandler::create(Box::new(move |status| {
-            let result = status
-                .map_err(|_| "The native setup preview did not complete.".to_string())
-                .and_then(|()| preview_bytes(&callback_stream));
-            *callback_state.borrow_mut() = Some(result);
-            Ok(())
-        }));
-        unsafe {
-            self.webview.webview().CapturePreview(
-                COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
-                &stream,
-                &callback,
-            )
-        }
-        .map_err(|_| "The native setup preview could not start.".to_string())?;
-        Ok(CapturePreview { state })
+        capture_view(&self.webview)
     }
+}
+
+fn capture_view(view: &WebView) -> Result<CapturePreview, String> {
+    let stream = unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) }
+        .map_err(|_| "The setup preview could not be allocated.".to_string())?;
+    let state = Rc::new(RefCell::new(None));
+    let callback_state = state.clone();
+    let callback_stream = stream.clone();
+    let callback = CapturePreviewCompletedHandler::create(Box::new(move |status| {
+        let result = status
+            .map_err(|_| "The native setup preview did not complete.".to_string())
+            .and_then(|()| preview_bytes(&callback_stream));
+        *callback_state.borrow_mut() = Some(result);
+        Ok(())
+    }));
+    unsafe {
+        view.webview().CapturePreview(
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+            &stream,
+            &callback,
+        )
+    }
+    .map_err(|_| "The native setup preview could not start.".to_string())?;
+    Ok(CapturePreview { state })
 }
 
 fn harden_webview(view: &WebView) -> Result<(), String> {

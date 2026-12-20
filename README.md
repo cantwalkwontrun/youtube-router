@@ -30,8 +30,10 @@ before switching. You can link the same browser profile without copying it.
 
 ### Router updates
 
-In the tray, choose **Check for updates…** to see the latest stable GitHub
-release and approve installation. Untick **Check daily** to disable automatic
+In the tray, choose **Check for updates…**. If a newer stable release is available,
+the **What's new** window shows both versions and the release notes. Choose
+**Install update** to proceed, or **Later** to dismiss it without downloading.
+Untick **Check daily** to disable automatic
 checks. These contact GitHub's public releases API without sending browser or
 profile settings. No download or restart happens without confirmation.
 

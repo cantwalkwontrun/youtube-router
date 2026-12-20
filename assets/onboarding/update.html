@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>What's new</title>
+<style>
+@font-face{font-family:Roboto;src:url("{{ROBOTO}}") format("woff2");font-weight:100 900}
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:15px/1.5 Roboto,"Segoe UI",sans-serif;color:#f7f7f8;background:#19191c}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:auto}
+header{padding:24px 28px 22px;display:flex;align-items:center;gap:18px;background:radial-gradient(ellipse at top left,#372025,transparent 72%)}
+.emblem{width:60px;height:60px;flex:none;display:grid;place-items:center;border-radius:18px;background:linear-gradient(145deg,#ff4940,#d60a34);box-shadow:inset 0 1px #ffffff38,0 6px 20px #a7092426}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+h1{font:700 29px/1.18 "YouTube Sans",Roboto,sans-serif;letter-spacing:-.7px;margin:0 0 6px}
+.versions{display:flex;align-items:center;gap:9px;color:#c6c4ca;font-size:14px;font-variant-numeric:tabular-nums}
+.versions strong{color:#ff9596;font-weight:650}
+main{padding:0 28px 6px;overflow:auto;min-height:76px;flex:1;scrollbar-width:thin;scrollbar-color:#626269 transparent}
+p{margin:0 0 14px;overflow-wrap:anywhere}
+main p{color:#e6e5e9;line-height:1.55;white-space:pre-line}
+footer{border-top:1px solid #ffffff16;padding:16px 28px 20px;background:#202024}
+aside{display:flex;align-items:flex-start;gap:10px;color:#c4c4cc;font-size:13px}
+aside svg{flex:none;margin-top:1px}
+nav{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:600 14px Roboto,sans-serif;min-height:40px;padding:0 20px;border:0;border-radius:22px;cursor:pointer;background:#35353a;color:white}
+button:hover{background:#45454d}
+#install{color:#fff;background:#da1239}
+#install:hover{background:#ee163c}
+button:active{filter:brightness(.88)}
+:focus-visible{outline:2px solid #fff;outline-offset:-4px}
+@media(max-height:390px),(max-width:450px){header,footer{padding:14px 18px}main{padding:0 18px}h1{font-size:24px}.emblem{width:48px;height:48px}nav{margin-top:10px}button{padding:0 13px}}
+@media(forced-colors:active){button,.emblem{border:1px solid ButtonText}}
+</style>
+</head>
+<body>
+<header>
+<div class="emblem" aria-hidden="true">
+<svg width="38" height="38" viewBox="0 0 36 36" stroke-width="2.2">
+<path d="M27.8 18a11 11 0 1 1-11-11M17 23V13m-4 4 4-4 4 4"/>
+<path fill="currentColor" stroke="none" d="M26 1c1.2 5.8 2.2 6.8 8 8-5.8 1.2-6.8 2.2-8 8-1.2-5.8-2.2-6.8-8-8 5.8-1.2 6.8-2.2 8-8Z"/>
+</svg></div>
+<div><h1>What's new</h1>
+<div class="versions"><span id="current"></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg><strong id="next"></strong></div></div>
+</header>
+<main aria-label="Release notes" tabindex="0"></main>
+<footer>
+<aside><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.3"/></svg>
+<span>Router will restart. Your browser windows stay open, but any active waveform scan will stop.</span></aside>
+<nav><button id="later" autofocus>Later</button><button id="install"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Install update</button></nav>
+</footer>
+<script>
+const data = {{RELEASE}};
+document.querySelector('#current').textContent = data.current + ' installed';
+document.querySelector('#next').textContent = data.next + ' available';
+for (const text of data.notes.split(/\n\s*\n/)) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  document.querySelector('main').append(p);
+}
+function decide(action){window.ipc.postMessage(action)}
+document.querySelector('#later').onclick = () => decide('later');
+document.querySelector('#install').onclick = () => decide('install');
+document.addEventListener('keydown', event => { if(event.key === 'Escape') decide('later') });
+</script>
+</body></html>

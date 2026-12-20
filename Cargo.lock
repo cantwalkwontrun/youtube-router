@@ -2245,7 +2245,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-window-router-rust"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "raw-window-handle",
  "serde",
