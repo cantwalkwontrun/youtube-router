@@ -28,6 +28,21 @@ before switching. You can link the same browser profile without copying it.
 
 ## Implemented
 
+### Router updates
+
+In the tray, choose **Check for updates…** to see the latest stable GitHub
+release and approve installation. Untick **Check daily** to disable automatic
+checks. These contact GitHub's public releases API without sending browser or
+profile settings. No download or restart happens without confirmation.
+
+Updates use Windows curl and PowerShell. The helper checks the Windows x64 ZIP
+against GitHub's SHA-256 asset digest before stopping Router. This checks file
+integrity, not publisher identity. It replaces the executable, icon and runtime
+assets, keeps a `.rollback-…` folder and attempts recovery on failure. Router
+restarts in the tray; any active waveform scan ends. Browsers stay open.
+
+### Features
+
 - Native Win32 notification-area icon and a bundled, offline WebView2 setup
   wizard: Browser → Profile → Add-ons. It supports keyboard navigation,
   reduced motion and DPI-aware sizing. Setup uses locally installed YouTube Sans
@@ -232,8 +247,10 @@ explicitly rather than assuming that its earlier approvals apply elsewhere.
 
 ### Tray menu
 
-The tray, profile, extension and audio menus use a dark palette and the Windows
-menu font. High contrast keeps the standard Windows menus.
+The dark tray menu groups launchers, settings and diagnostics. Open a profile,
+extension settings or audio waveform controls directly from its submenus.
+Monochrome icons sit beside each label, with ticks on the right for enabled
+options. High contrast keeps the standard Windows menus.
 
 ### Shortcuts, Windows startup and taskbar limits
 
@@ -312,7 +329,7 @@ the app. The shortcut points to `dist`; keep that folder in place.
 ## Experimental audio waveform previews
 
 **Off by default, including after every app restart.** The native settings button
-and tray **Audio waveform previews…** menu control this feature. It does not
+and tray **Audio waveform previews** menu control this feature. It does not
 modify, seek, mute or route the playing video's audio.
 
 1. Provide trusted existing `yt-dlp.exe` and `ffmpeg.exe`, either in `dist/tools`

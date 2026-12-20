@@ -7,20 +7,111 @@ use windows_sys::Win32::{
     UI::{Accessibility::*, Controls::*, HiDpi::*, WindowsAndMessaging::*},
 };
 
-const SURFACE: COLORREF = 0x202020;
-const HOVER: COLORREF = 0x383838;
-const RULE: COLORREF = 0x484848;
-const TEXT: COLORREF = 0xf5f5f5;
-const MUTED: COLORREF = 0xaaaaaa;
+const SURFACE: COLORREF = 0x1c1c1c;
+const HOVER: COLORREF = 0x363636;
+const RULE: COLORREF = 0x393939;
+const TEXT: COLORREF = 0xf4f4f4;
+const ICON: COLORREF = 0xdddddd;
+const MUTED: COLORREF = 0x999999;
+const STATUS: COLORREF = 0xc4c4c4;
+
+// Shared code points in the Windows 11 Fluent and Windows 10 MDL2 fonts.
+#[derive(Clone, Copy)]
+#[repr(u16)]
+pub(super) enum Glyph {
+    Ready = 0xE930,
+    Warning = 0xE7BA,
+    Window = 0xE8A7,
+    Profile = 0xE77B,
+    Profiles = 0xE716,
+    Settings = 0xE713,
+    Audio = 0xE995,
+    Extension = 0xEA86,
+    Apps = 0xE71D,
+    Startup = 0xE7E8,
+    Refresh = 0xE72C,
+    Update = 0xE896,
+    Schedule = 0xE823,
+    Repair = 0xE90F,
+    Info = 0xE946,
+    Copy = 0xE8C8,
+    Log = 0xE9F9,
+    Play = 0xE768,
+    Stop = 0xE71A,
+    Link = 0xE71B,
+    Folder = 0xE838,
+    Diagnostic = 0xE9D9,
+    Exit = 0xE711,
+    Check = 0xE73E,
+    Chevron = 0xE76C,
+}
+
+/// Own a native popup until Windows takes ownership through its parent.
+/// Keep the icon with the item rather than guessing from localised labels.
+pub(super) struct Popup(HMENU);
+
+impl Drop for Popup {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyMenu(self.0);
+        }
+    }
+}
+
+impl Popup {
+    pub(super) fn new() -> Option<Self> {
+        let menu = unsafe { CreatePopupMenu() };
+        (!menu.is_null()).then(|| Self(menu))
+    }
+
+    pub(super) fn item(&self, id: usize, icon: Glyph, text: &str) {
+        self.state(id, icon, text, MFS_ENABLED);
+    }
+
+    pub(super) fn state(&self, id: usize, icon: Glyph, text: &str, state: u32) {
+        self.insert(id, icon, text, state, ptr::null_mut());
+    }
+
+    pub(super) fn submenu(&self, icon: Glyph, text: &str, child: Self) {
+        if self.insert(0, icon, text, MFS_ENABLED, child.0) {
+            mem::forget(child);
+        }
+    }
+
+    fn insert(&self, id: usize, icon: Glyph, text: &str, state: u32, child: HMENU) -> bool {
+        let mut label = crate::native::wide(text);
+        let item = MENUITEMINFOW {
+            cbSize: size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_STRING | MIIM_ID | MIIM_DATA | MIIM_STATE | MIIM_SUBMENU,
+            wID: id as u32,
+            dwTypeData: label.as_mut_ptr(),
+            fState: state,
+            dwItemData: icon as usize,
+            hSubMenu: child,
+            ..Default::default()
+        };
+        unsafe { InsertMenuItemW(self.0, u32::MAX, 1, &item) != 0 }
+    }
+
+    pub(super) fn separator(&self) {
+        unsafe {
+            AppendMenuW(self.0, MF_SEPARATOR, 0, ptr::null());
+        }
+    }
+}
 
 struct Row {
     label: Vec<u16>,
+    glyph: u16,
     separator: bool,
     submenu: bool,
+    status: bool,
 }
+
 struct Theme {
     rows: Vec<Row>,
     font: HFONT,
+    symbols: HFONT,
     background: HBRUSH,
     dpi: i32,
     height: i32,
@@ -36,6 +127,7 @@ impl Drop for Theme {
     fn drop(&mut self) {
         unsafe {
             DeleteObject(self.font);
+            DeleteObject(self.symbols);
             DeleteObject(self.background);
         }
     }
@@ -49,6 +141,44 @@ fn high_contrast() -> bool {
     unsafe {
         SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&raw mut hc).cast(), 0) == 0
             || hc.dwFlags & HCF_HIGHCONTRASTON != 0
+    }
+}
+
+fn symbol_font(dpi: u32) -> Option<HFONT> {
+    unsafe {
+        let dc = CreateCompatibleDC(ptr::null_mut());
+        if dc.is_null() {
+            return None;
+        }
+        let result = ["Segoe Fluent Icons", "Segoe MDL2 Assets"]
+            .into_iter()
+            .find_map(|face| {
+                let mut spec = LOGFONTW {
+                    lfHeight: -(16 * dpi as i32 / 96),
+                    lfQuality: ANTIALIASED_QUALITY,
+                    lfCharSet: DEFAULT_CHARSET,
+                    ..Default::default()
+                };
+                for (dest, unit) in spec.lfFaceName.iter_mut().zip(face.encode_utf16()) {
+                    *dest = unit;
+                }
+                let font = CreateFontIndirectW(&spec);
+                if font.is_null() {
+                    return None;
+                }
+                let old = SelectObject(dc, font);
+                let mut actual = [0u16; 32];
+                let n = GetTextFaceW(dc, actual.len() as i32, actual.as_mut_ptr());
+                SelectObject(dc, old);
+                if n > 0 && actual == spec.lfFaceName {
+                    Some(font)
+                } else {
+                    DeleteObject(font);
+                    None
+                }
+            });
+        DeleteDC(dc);
+        result
     }
 }
 
@@ -73,14 +203,20 @@ impl Theme {
             if font.is_null() {
                 return None;
             }
+            let Some(symbols) = symbol_font(dpi) else {
+                DeleteObject(font);
+                return None;
+            };
             let background = CreateSolidBrush(SURFACE);
             if background.is_null() {
+                DeleteObject(symbols);
                 DeleteObject(font);
                 return None;
             }
             Some(Self {
                 rows: Vec::new(),
                 font,
+                symbols,
                 background,
                 dpi: dpi as i32,
                 height: metrics.iMenuHeight.max(metrics.lfMenuFont.lfHeight.abs()),
@@ -107,7 +243,7 @@ impl Theme {
                 let mut label = vec![0u16; 512];
                 let mut item = MENUITEMINFOW {
                     cbSize: size_of::<MENUITEMINFOW>() as u32,
-                    fMask: MIIM_FTYPE | MIIM_STRING | MIIM_SUBMENU,
+                    fMask: MIIM_FTYPE | MIIM_STRING | MIIM_SUBMENU | MIIM_DATA | MIIM_ID,
                     dwTypeData: label.as_mut_ptr(),
                     cch: label.len() as u32,
                     ..Default::default()
@@ -123,6 +259,8 @@ impl Theme {
                 let separator = item.fType & MFT_SEPARATOR != 0;
                 self.rows.push(Row {
                     label,
+                    glyph: item.dwItemData as u16,
+                    status: item.wID == 0 && !submenu && !separator,
                     separator,
                     submenu,
                 });
@@ -156,8 +294,12 @@ impl Theme {
                 ReleaseDC(ptr::null_mut(), dc);
             }
         }
-        item.itemWidth = (rect.right + self.px(56)).clamp(self.px(195), self.px(440)) as u32;
-        item.itemHeight = (self.height.max(rect.bottom) + self.px(10)).max(self.px(32)) as u32;
+        item.itemWidth = (rect.right + self.px(90)).clamp(self.px(256), self.px(440)) as u32;
+        item.itemHeight = (self.height.max(rect.bottom) + self.px(10)).max(self.px(if row.status {
+            38
+        } else {
+            34
+        })) as u32;
     }
     fn draw(&self, row: &Row, item: &DRAWITEMSTRUCT) {
         let dc = item.hDC;
@@ -170,38 +312,67 @@ impl Theme {
                 return;
             }
             let brush = GetStockObject(DC_BRUSH);
-            SetDCBrushColor(dc, if hover { HOVER } else { SURFACE });
+            SetDCBrushColor(dc, SURFACE);
             FillRect(dc, &rect, brush);
             if row.separator {
                 rect.top = (rect.top + rect.bottom) / 2;
                 rect.bottom = rect.top + self.px(1);
-                rect.left += self.px(10);
-                rect.right -= self.px(10);
+                rect.left += self.px(13);
+                rect.right -= self.px(13);
                 SetDCBrushColor(dc, RULE);
                 FillRect(dc, &rect, brush);
             } else {
-                SelectObject(dc, self.font);
+                if hover {
+                    SelectObject(dc, brush);
+                    SelectObject(dc, GetStockObject(NULL_PEN));
+                    SetDCBrushColor(dc, HOVER);
+                    RoundRect(
+                        dc,
+                        rect.left + self.px(5),
+                        rect.top + self.px(1),
+                        rect.right - self.px(5),
+                        rect.bottom - self.px(1),
+                        self.px(12),
+                        self.px(12),
+                    );
+                }
+                let foreground = if row.status {
+                    STATUS
+                } else if disabled {
+                    MUTED
+                } else {
+                    TEXT
+                };
+                let icon = if disabled || hover { foreground } else { ICON };
                 SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(dc, if disabled { MUTED } else { TEXT });
-                let flags = DT_SINGLELINE | DT_VCENTER;
-                if item.itemState & ODS_CHECKED != 0 {
-                    let mut check = rect;
-                    check.right = rect.left + self.px(30);
-                    DrawTextW(dc, &('✓' as u16), 1, &mut check, flags | DT_CENTER);
+                SelectObject(dc, self.symbols);
+                SetTextColor(dc, icon);
+                let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+                let mut leading = rect;
+                leading.left += self.px(12);
+                leading.right = rect.left + self.px(34);
+                DrawTextW(dc, &row.glyph, 1, &mut leading, flags | DT_CENTER);
+                if row.submenu || item.itemState & ODS_CHECKED != 0 {
+                    let mut end = rect;
+                    end.left = rect.right - self.px(33);
+                    end.right -= self.px(10);
+                    let glyph = if row.submenu {
+                        Glyph::Chevron
+                    } else {
+                        Glyph::Check
+                    } as u16;
+                    DrawTextW(dc, &glyph, 1, &mut end, flags | DT_CENTER);
                 }
-                if row.submenu {
-                    let mut arrow = rect;
-                    arrow.left = rect.right - self.px(32);
-                    DrawTextW(dc, &('›' as u16), 1, &mut arrow, flags | DT_CENTER);
-                }
-                rect.left += self.px(30);
-                rect.right -= self.px(26);
+                SelectObject(dc, self.font);
+                SetTextColor(dc, foreground);
+                rect.left += self.px(44);
+                rect.right -= self.px(37);
                 DrawTextW(
                     dc,
                     row.label.as_ptr(),
                     row.label.len() as i32,
                     &mut rect,
-                    flags | DT_END_ELLIPSIS,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
                 );
             }
             RestoreDC(dc, saved);
@@ -238,6 +409,14 @@ pub(super) unsafe fn handle(msg: u32, lp: LPARAM) -> bool {
                     return false;
                 };
                 theme.draw(row, item);
+                if row.submenu {
+                    // USER32 paints a second (black) arrow after WM_DRAWITEM.
+                    // Clip only this item's trailing gutter for that final pass.
+                    let r = item.rcItem;
+                    unsafe {
+                        ExcludeClipRect(item.hDC, r.right - theme.px(36), r.top, r.right, r.bottom);
+                    }
+                }
             }
             _ => return false,
         }
@@ -246,7 +425,7 @@ pub(super) unsafe fn handle(msg: u32, lp: LPARAM) -> bool {
 }
 
 /// Takes ownership of a freshly constructed popup and its submenus.
-pub(super) unsafe fn track(owner: HWND, menu: HMENU) -> i32 {
+pub(super) fn track(owner: HWND, menu: Popup) -> i32 {
     unsafe {
         let mut point: POINT = mem::zeroed();
         GetCursorPos(&mut point);
@@ -259,12 +438,12 @@ pub(super) unsafe fn track(owner: HWND, menu: HMENU) -> i32 {
                 let Some(mut theme) = Theme::new(GetDpiForWindow(owner).max(96)) else {
                     return false;
                 };
-                theme.style(menu);
+                theme.style(menu.0);
                 slot.replace(Some(theme));
                 true
             });
         let id = TrackPopupMenu(
-            menu,
+            menu.0,
             TPM_RETURNCMD | TPM_RIGHTBUTTON,
             point.x,
             point.y,
@@ -272,7 +451,7 @@ pub(super) unsafe fn track(owner: HWND, menu: HMENU) -> i32 {
             owner,
             ptr::null(),
         );
-        DestroyMenu(menu);
+        drop(menu);
         if themed {
             ACTIVE.with(|slot| slot.take());
         }
@@ -284,43 +463,101 @@ pub(super) unsafe fn track(owner: HWND, menu: HMENU) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::wide;
+
+    #[test]
+    fn tray_and_flyouts_have_supported_icons_and_bounded_width() {
+        let mut theme = Theme::new(144).unwrap();
+        let profile = crate::profile_registry::NamedSetup {
+            id: "test".into(),
+            name: "Long profile & name ".repeat(12),
+            selection: crate::model::BrowserSelection {
+                schema_version: 1,
+                browser_kind: crate::model::BrowserKind::Firefox,
+                executable_path: String::new(),
+                profile_directory: String::new(),
+                web_app_id: None,
+            },
+            appearance: Default::default(),
+        };
+        let extension = crate::extensions::ExtensionEntry {
+            id: "example".into(),
+            name: "Example extension".into(),
+            settings_url: None,
+        };
+        let menu = crate::tray::tray_popup(
+            "Firefox routing active",
+            true,
+            crate::shell_integration::ShortcutState::Owned,
+            false,
+            &[profile],
+            &[extension],
+        )
+        .unwrap();
+        theme.style(menu.0);
+        assert_eq!(theme.rows.iter().filter(|r| r.submenu).count(), 3);
+        let mut icons = vec![
+            Glyph::Check as u16,
+            Glyph::Chevron as u16,
+            Glyph::Warning as u16,
+            Glyph::Stop as u16,
+        ];
+        for row in theme.rows.iter().filter(|r| !r.separator) {
+            icons.push(row.glyph);
+            let mut size = MEASUREITEMSTRUCT::default();
+            theme.measure(row, &mut size);
+            assert!(size.itemWidth <= theme.px(440) as u32);
+        }
+        unsafe {
+            let dc = CreateCompatibleDC(ptr::null_mut());
+            let old = SelectObject(dc, theme.symbols);
+            let mut indices = vec![0; icons.len()];
+            let count = GetGlyphIndicesW(
+                dc,
+                icons.as_ptr(),
+                icons.len() as i32,
+                indices.as_mut_ptr(),
+                GGI_MARK_NONEXISTING_GLYPHS,
+            );
+            SelectObject(dc, old);
+            DeleteDC(dc);
+            assert_eq!(count, icons.len() as u32);
+            for (icon, index) in icons.iter().zip(indices) {
+                assert!(!matches!(index, 0 | 0xffff), "Missing U+{icon:04X}");
+            }
+        }
+    }
 
     #[test]
     fn dark_menu_keeps_submenus_commands_and_state() {
+        let mut theme = Theme::new(96).unwrap();
+        let root = Popup::new().unwrap();
+        let child = Popup::new().unwrap();
+        child.item(201, Glyph::Profile, "A && B");
+        root.state(0, Glyph::Ready, "Ready", MFS_DISABLED);
+        root.separator();
+        root.submenu(Glyph::Profile, "Open profile", child);
+        root.state(202, Glyph::Startup, "Start with Windows", MFS_CHECKED);
+        theme.style(root.0);
         unsafe {
-            let root = CreatePopupMenu();
-            let child = CreatePopupMenu();
-            assert!(!root.is_null() && !child.is_null());
-            AppendMenuW(child, MF_STRING, 201, wide("A && B").as_ptr());
-            AppendMenuW(root, MF_GRAYED, 0, wide("Ready").as_ptr());
-            AppendMenuW(root, MF_SEPARATOR, 0, ptr::null());
-            AppendMenuW(
-                root,
-                MF_POPUP,
-                child as usize,
-                wide("Open profile").as_ptr(),
-            );
-            AppendMenuW(root, MF_CHECKED, 202, wide("Start with Windows").as_ptr());
-            let mut theme = Theme::new(96).unwrap();
-            theme.style(root);
-            assert_eq!(GetSubMenu(root, 2), child);
+            let child = GetSubMenu(root.0, 2);
+            assert!(!child.is_null());
             assert_eq!(GetMenuItemID(child, 0), 201);
-            assert_eq!(GetMenuItemID(root, 3), 202);
-            assert_ne!(GetMenuState(root, 3, MF_BYPOSITION) & MF_CHECKED, 0);
-            assert_ne!(GetMenuState(root, 0, MF_BYPOSITION) & MF_GRAYED, 0);
+            assert_eq!(GetMenuItemID(root.0, 3), 202);
+            assert_ne!(GetMenuState(root.0, 3, MF_BYPOSITION) & MF_CHECKED, 0);
+            assert_ne!(GetMenuState(root.0, 0, MF_BYPOSITION) & MF_GRAYED, 0);
             assert_ne!(GetMenuState(child, 0, MF_BYPOSITION) & MF_OWNERDRAW, 0);
             assert_eq!(theme.rows.len(), 5);
+            assert!(theme.rows[0].status);
             assert!(theme.rows[1].separator);
             assert!(theme.rows[3].submenu);
+            assert_eq!(theme.rows[2].glyph, Glyph::Profile as u16);
             assert_eq!(String::from_utf16(&theme.rows[2].label).unwrap(), "A && B");
             let mut name = [0u16; 64];
-            let len = GetMenuStringW(root, 3, name.as_mut_ptr(), 64, MF_BYPOSITION);
+            let len = GetMenuStringW(root.0, 3, name.as_mut_ptr(), 64, MF_BYPOSITION);
             assert_eq!(
                 String::from_utf16(&name[..len as usize]).unwrap(),
                 "Start with Windows"
             );
-            DestroyMenu(root);
         }
     }
 
@@ -337,6 +574,8 @@ mod tests {
                 let theme = Theme::new(dpi).unwrap();
                 let mut row = Row {
                     label: "A && B".encode_utf16().collect(),
+                    glyph: Glyph::Profile as u16,
+                    status: false,
                     separator: false,
                     submenu: false,
                 };
@@ -361,11 +600,23 @@ mod tests {
                 ] {
                     draw.itemState = state;
                     theme.draw(&row, &draw);
-                    assert_eq!(GetPixel(dc, 1, 1), colour);
-                    assert!(
-                        (theme.px(30)..theme.px(90))
-                            .any(|x| (1..draw.rcItem.bottom).any(|y| GetPixel(dc, x, y) != colour))
-                    );
+                    assert_eq!(GetPixel(dc, 1, 1), SURFACE);
+                    assert_eq!(GetPixel(dc, theme.px(9), draw.rcItem.bottom / 2), colour);
+                    for (left, right, ink) in [
+                        (theme.px(12), theme.px(34), true),
+                        (theme.px(44), theme.px(90), true),
+                        (
+                            draw.rcItem.right - theme.px(33),
+                            draw.rcItem.right - theme.px(10),
+                            state & ODS_CHECKED != 0,
+                        ),
+                    ] {
+                        assert_eq!(
+                            (left..right).any(|x| (theme.px(5)..draw.rcItem.bottom - theme.px(5))
+                                .any(|y| GetPixel(dc, x, y) != colour)),
+                            ink
+                        );
+                    }
                 }
                 row.separator = true;
                 theme.draw(&row, &draw);

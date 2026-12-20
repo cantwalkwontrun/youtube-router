@@ -19,6 +19,8 @@ use crate::{
     shell_integration,
     startup::Intent,
     store,
+    tray_menu::{Glyph, Popup},
+    updates,
 };
 use std::{cell::RefCell, mem, ptr};
 use windows_sys::Win32::{
@@ -66,6 +68,9 @@ const PROFILES: usize = 212;
 const STARTUP: usize = 213;
 const COPY_DIAGNOSTICS: usize = 214;
 const OPEN_LOG: usize = 215;
+const UPDATE: usize = 216;
+const DAILY: usize = 217;
+const UPDATE_TIMER: usize = 2;
 const PROFILE_MENU: usize = 2000;
 struct UiState {
     window: HWND,
@@ -1147,38 +1152,246 @@ fn audio_status() {
     });
     message(&status.unwrap_or_else(|| "Audio waveform previews are off. No listener or scan is running. Use Enable for this session to opt in.".into()), MB_ICONINFORMATION);
 }
-fn audio_menu() {
-    unsafe {
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return;
+fn audio_popup(enabled: bool) -> Option<Popup> {
+    let menu = Popup::new()?;
+    menu.item(
+        AUDIO_ENABLE,
+        if enabled { Glyph::Stop } else { Glyph::Play },
+        if enabled {
+            "Disable audio previews"
+        } else {
+            "Enable for this session…"
+        },
+    );
+    menu.state(
+        AUDIO_PAIR,
+        Glyph::Link,
+        "Copy pairing code",
+        if enabled { MFS_ENABLED } else { MFS_DISABLED },
+    );
+    menu.item(AUDIO_COMPANION, Glyph::Folder, "Show companion file…");
+    menu.item(AUDIO_STATUS, Glyph::Diagnostic, "Scan status");
+    Some(menu)
+}
+
+fn show_popup(menu: Popup) {
+    let id = crate::tray_menu::track(window(), menu);
+    if id > 0 {
+        action(id as usize);
+    }
+}
+
+enum UpdateJob {
+    Checking(
+        std::thread::JoinHandle<Option<Option<updates::Release>>>,
+        bool,
+    ),
+    Installing(std::process::Child),
+}
+thread_local! {
+    static JOB: RefCell<Option<UpdateJob>>=const{ RefCell::new(None) };
+    static NEXT_CHECK: std::cell::Cell<Option<std::time::Instant>>=const{std::cell::Cell::new(None)};
+}
+fn check_updates(manual: bool) {
+    let busy = JOB.with(|slot| {
+        let mut job = slot.borrow_mut();
+        match job.as_mut() {
+            Some(UpdateJob::Checking(_, requested)) => {
+                *requested |= manual;
+                true
+            }
+            Some(_) => true,
+            None => {
+                *job = std::thread::Builder::new()
+                    .spawn(updates::check)
+                    .ok()
+                    .map(|thread| UpdateJob::Checking(thread, manual));
+                job.is_none()
+            }
         }
-        let enabled = audio_enabled();
-        for (id, label, flags) in [
-            (
-                AUDIO_ENABLE,
-                if enabled {
-                    "Disable audio previews"
-                } else {
-                    "Enable for this session…"
-                },
-                MF_STRING,
-            ),
-            (
-                AUDIO_PAIR,
-                "Copy pairing code",
-                MF_STRING | if enabled { MF_ENABLED } else { MF_GRAYED },
-            ),
-            (AUDIO_COMPANION, "Show companion file…", MF_STRING),
-            (AUDIO_STATUS, "Scan status", MF_STRING),
-        ] {
-            AppendMenuW(menu, flags, id, wide(label).as_ptr());
+    });
+    if busy && manual {
+        message(
+            "An update is already in progress or could not be started.",
+            MB_ICONINFORMATION,
+        );
+    }
+}
+fn poll_updates() {
+    let job = JOB.with(|slot| slot.take());
+    match job {
+        None => {
+            let now = std::time::Instant::now();
+            if NEXT_CHECK.with(|at| at.get().is_some_and(|t| now < t)) {
+                return;
+            }
+            NEXT_CHECK.with(|at| at.set(Some(now + std::time::Duration::from_secs(900))));
+            if updates::last_check().is_some_and(updates::due) && updates::save(true).is_some() {
+                check_updates(false);
+            }
         }
-        let id = crate::tray_menu::track(window(), menu);
-        if id > 0 {
-            action(id as usize);
+        Some(UpdateJob::Installing(mut child)) => {
+            match child.try_wait() {
+                Ok(None) => JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child)))),
+                _ => {
+                    message(
+                        "Update failed. Check your connection and folder permissions. The Router is still running.",
+                        MB_ICONWARNING,
+                    );
+                    None
+                }
+            };
+        }
+        Some(UpdateJob::Checking(thread, manual)) => {
+            if !thread.is_finished() {
+                JOB.with(|slot| slot.replace(Some(UpdateJob::Checking(thread, manual))));
+                return;
+            }
+            let result = thread.join().ok().flatten();
+            if !manual && updates::last_check().is_none() {
+                return;
+            }
+            match result {
+                Some(Some(release)) if manual => {
+                    if confirm(&format!(
+                        "YouTube Router {} is available (installed: v{}).\n\n{}\n\nDownload and install from GitHub? This restarts only Router and ends any active waveform scan.",
+                        release.tag,
+                        env!("CARGO_PKG_VERSION"),
+                        release.notes
+                    )) {
+                        if let Some(child) = updates::install(&release) {
+                            JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child))));
+                        } else {
+                            message("Unable to start the updater.", MB_ICONWARNING);
+                        }
+                    }
+                }
+                Some(Some(release)) => {
+                    let mut data = notification(window(), ptr::null_mut());
+                    data.uFlags = NIF_INFO;
+                    data.dwInfoFlags = NIIF_INFO;
+                    let title = wide(format!("YouTube Router {} available", release.tag));
+                    data.szInfoTitle[..title.len()].copy_from_slice(&title);
+                    let text = format!("Choose Check for updates to install.\n{}", release.notes);
+                    for (out, c) in data.szInfo.iter_mut().take(254).zip(text.encode_utf16()) {
+                        *out = c;
+                    }
+                    unsafe {
+                        Shell_NotifyIconW(NIM_MODIFY, &data);
+                    }
+                }
+                Some(None) if manual => message(
+                    concat!(
+                        "YouTube Router v",
+                        env!("CARGO_PKG_VERSION"),
+                        " is up to date."
+                    ),
+                    MB_ICONINFORMATION,
+                ),
+                None if manual => message(
+                    "Could not check GitHub for a compatible release. Please retry later.",
+                    MB_ICONWARNING,
+                ),
+                _ => {}
+            }
         }
     }
+}
+
+fn audio_menu() {
+    if let Some(menu) = audio_popup(audio_enabled()) {
+        show_popup(menu);
+    }
+}
+
+pub(super) fn tray_popup(
+    status: &str,
+    healthy: bool,
+    startup: shell_integration::ShortcutState,
+    audio: bool,
+    profiles: &[profile_registry::NamedSetup],
+    extensions: &[ExtensionEntry],
+) -> Option<Popup> {
+    let menu = Popup::new()?;
+    menu.state(
+        0,
+        if healthy {
+            Glyph::Ready
+        } else {
+            Glyph::Warning
+        },
+        status,
+        MFS_DISABLED,
+    );
+    menu.separator();
+    menu.item(OPEN, Glyph::Window, "New YouTube window");
+    let launch = Popup::new()?;
+    for (index, profile) in profiles.iter().enumerate() {
+        let label = format!(
+            "{} — {}",
+            profile.name,
+            profile.selection.browser_kind.name()
+        );
+        launch.item(
+            PROFILE_MENU + index,
+            Glyph::Profile,
+            &label.replace('&', "&&"),
+        );
+    }
+    if !profiles.is_empty() {
+        launch.separator();
+    }
+    launch.item(PROFILES, Glyph::Profiles, "Manage profiles…");
+    menu.submenu(Glyph::Profile, "Open profile", launch);
+    menu.item(PROFILES, Glyph::Profiles, "Profiles and launchers…");
+
+    menu.separator();
+    menu.item(SETTINGS, Glyph::Settings, "Setup and settings…");
+    let options = Popup::new()?;
+    for (index, entry) in extensions.iter().enumerate() {
+        let mut label = entry.name.replace('&', "&&");
+        if entry.settings_url.is_none() {
+            label.push_str(" — Add-ons Manager");
+        }
+        options.item(EXTENSION_MENU + index, Glyph::Extension, &label);
+    }
+    if !extensions.is_empty() {
+        options.separator();
+    }
+    options.item(MANAGER_MENU, Glyph::Apps, "Manage extensions…");
+    menu.submenu(Glyph::Extension, "Extension settings", options);
+    menu.submenu(Glyph::Audio, "Audio waveform previews", audio_popup(audio)?);
+    menu.state(
+        STARTUP,
+        Glyph::Startup,
+        "Start with Windows (tray only)",
+        match startup {
+            shell_integration::ShortcutState::Owned => MFS_CHECKED,
+            shell_integration::ShortcutState::Absent => MFS_ENABLED,
+            _ => MFS_DISABLED,
+        },
+    );
+
+    menu.separator();
+    menu.item(REFRESH, Glyph::Refresh, "Refresh browsers");
+    menu.item(TROUBLESHOOTING, Glyph::Repair, "Advanced troubleshooting…");
+    menu.item(COPY_DIAGNOSTICS, Glyph::Copy, "Copy diagnostics");
+    menu.item(OPEN_LOG, Glyph::Log, "Open log");
+    menu.separator();
+    menu.item(UPDATE, Glyph::Update, "Check for updates…");
+    menu.state(
+        DAILY,
+        Glyph::Schedule,
+        "Check daily",
+        if updates::last_check().is_some() {
+            MFS_CHECKED
+        } else {
+            MFS_ENABLED
+        },
+    );
+    menu.item(ABOUT, Glyph::Info, "About YouTube Router");
+    menu.item(EXIT, Glyph::Exit, "Exit");
+    Some(menu)
 }
 fn action(id: usize) {
     if (PROFILE_MENU..PROFILE_MENU + 64).contains(&id) {
@@ -1283,6 +1496,15 @@ fn action(id: usize) {
                 show_settings();
             }
         }
+        UPDATE => check_updates(true),
+        DAILY => {
+            let enabled = updates::last_check().is_none();
+            if updates::save(enabled).is_none() {
+                notify_error(RouterError::StorageUnavailable);
+            } else if enabled {
+                check_updates(false);
+            }
+        }
         ABOUT => message(
             concat!(
                 "YouTube Router ",
@@ -1381,108 +1603,21 @@ fn menu() {
             state.profile_entries = profile_entries.clone();
         }
     });
-    unsafe {
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return;
-        }
-        let status = UI.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .map(UiState::status)
-                .unwrap_or("Unavailable")
-        });
-        AppendMenuW(menu, MF_GRAYED, 0, wide(status).as_ptr());
-        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-        for (id, label) in [
-            (OPEN, "New YouTube window"),
-            (SETTINGS, "Setup and settings…"),
-            (PROFILES, "Profiles and launchers…"),
-            (AUDIO, "Audio waveform previews…"),
-            (REFRESH, "Refresh browser discovery"),
-            (TROUBLESHOOTING, "Advanced troubleshooting…"),
-            (ABOUT, "About YouTube Router"),
-        ] {
-            AppendMenuW(menu, MF_STRING, id, wide(label).as_ptr());
-        }
-        let profiles = CreatePopupMenu();
-        if !profiles.is_null() {
-            for (index, entry) in profile_entries.iter().enumerate() {
-                let label = format!("{} — {}", entry.name, entry.selection.browser_kind.name())
-                    .replace('&', "&&");
-                AppendMenuW(
-                    profiles,
-                    MF_STRING,
-                    PROFILE_MENU + index,
-                    wide(label).as_ptr(),
-                );
-            }
-            AppendMenuW(
-                profiles,
-                MF_STRING,
-                PROFILES,
-                wide("Manage profiles…").as_ptr(),
-            );
-            AppendMenuW(
-                menu,
-                MF_POPUP,
-                profiles as usize,
-                wide("Open profile").as_ptr(),
-            );
-        }
-        let startup = shell_integration::startup_status();
-        let startup_flags = MF_STRING
-            | match startup {
-                shell_integration::ShortcutState::Owned => MF_CHECKED,
-                shell_integration::ShortcutState::Absent => MF_UNCHECKED,
-                _ => MF_GRAYED,
-            };
-        AppendMenuW(
-            menu,
-            startup_flags,
-            STARTUP,
-            wide("Start with Windows (tray only)").as_ptr(),
-        );
-        let settings = CreatePopupMenu();
-        if !settings.is_null() {
-            for (index, entry) in entries.iter().enumerate() {
-                let label = if entry.settings_url.is_some() {
-                    entry.name.replace('&', "&&")
-                } else {
-                    format!("{} — Add-ons Manager", entry.name.replace('&', "&&"))
-                };
-                AppendMenuW(
-                    settings,
-                    MF_STRING,
-                    EXTENSION_MENU + index,
-                    wide(label).as_ptr(),
-                );
-            }
-            AppendMenuW(
-                settings,
-                MF_STRING,
-                MANAGER_MENU,
-                wide("Manage extensions…").as_ptr(),
-            );
-            AppendMenuW(
-                menu,
-                MF_POPUP,
-                settings as usize,
-                wide("Extension settings").as_ptr(),
-            );
-        }
-        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-        for (id, label) in [
-            (COPY_DIAGNOSTICS, "Copy diagnostics"),
-            (OPEN_LOG, "Open log"),
-            (EXIT, "Exit"),
-        ] {
-            AppendMenuW(menu, MF_STRING, id, wide(label).as_ptr());
-        }
-        let id = crate::tray_menu::track(window(), menu);
-        if id > 0 {
-            action(id as usize);
-        }
+    let (status, healthy) = UI.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|state| (state.status(), state.healthy()))
+            .unwrap_or(("Unavailable", false))
+    });
+    if let Some(popup) = tray_popup(
+        status,
+        healthy,
+        shell_integration::startup_status(),
+        audio_enabled(),
+        &profile_entries,
+        &entries,
+    ) {
+        show_popup(popup);
     }
 }
 unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1547,6 +1682,10 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 constraints.ptMinTrackSize.x = width;
                 constraints.ptMinTrackSize.y = height;
             }
+            0
+        }
+        WM_TIMER if wp == UPDATE_TIMER => {
+            poll_updates();
             0
         }
         WM_TIMER if wp == HEALTH_TIMER => {
@@ -2090,6 +2229,9 @@ pub fn run_with_intent(intent: Intent) -> Result<()> {
     let roots = UI
         .with(|slot| slot.borrow().as_ref().map(|state| state.roots.clone()))
         .ok_or(RouterError::WindowsFailure)?;
+    unsafe {
+        SetTimer(handle, UPDATE_TIMER, 1000, None);
+    }
     diagnostics::record(Event::Started);
     if let Err(error) = profile_management::initialise(&roots) {
         if intent != Intent::Background {

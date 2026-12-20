@@ -27,6 +27,7 @@ pub mod startup;
 pub mod store;
 pub mod tray;
 mod tray_menu;
+mod updates;
 pub mod waveform;
 pub mod window_access;
 
