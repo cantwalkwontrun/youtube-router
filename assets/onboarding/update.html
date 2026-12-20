@@ -11,8 +11,9 @@
 :root{color-scheme:dark;font:15px/1.5 Roboto,"Segoe UI",sans-serif;color:#f7f7f8;background:#19191c}
 body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:auto}
 header{padding:24px 28px 22px;display:flex;align-items:center;gap:18px;background:radial-gradient(ellipse at top left,#372025,transparent 72%)}
-.emblem{width:58px;height:58px;flex:none}
+.emblem{position:relative;width:58px;height:58px;flex:none}
 .emblem svg{display:block;width:100%;height:100%}
+.emblem .update-badge{position:absolute;right:-9%;bottom:-10%;width:43%;height:43%;color:#fff;background:#e60030;border:2px solid #19191c;border-radius:50%}
 svg:not(.emblem svg){fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 h1{font:700 29px/1.18 "YouTube Sans",Roboto,sans-serif;letter-spacing:-.7px;margin:0 0 6px}
 .versions{display:flex;align-items:center;gap:9px;color:#c6c4ca;font-size:14px;font-variant-numeric:tabular-nums}
@@ -36,7 +37,12 @@ button:active{filter:brightness(.88)}
 </head>
 <body>
 <header>
-<div class="emblem" aria-hidden="true">{{ROUTER_LOGO}}</div>
+<div class="emblem" aria-hidden="true">
+  {{ROUTER_LOGO}}
+  <svg class="update-badge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+    <path d="M12 18V6m-6 6 6-6 6 6"/>
+  </svg>
+</div>
 <div><h1>What's new</h1>
 <div class="versions"><span id="current"></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg><strong id="next"></strong></div></div>
 </header>

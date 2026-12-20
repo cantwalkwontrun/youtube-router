@@ -18,15 +18,15 @@ unsafe extern "system" fn inspect(hwnd: HWND, _: LPARAM) -> i32 {
         let kind = GetWindowRgn(hwnd, region);
         let w = rect.right - rect.left;
         let h = rect.bottom - rect.top;
-        let ok = rect.bottom <= 494
+        let mut bounds = RECT::default();
+        GetRgnBox(region, &mut bounds);
+        let visible_gap = 500 - (rect.top + bounds.bottom);
+        let ok = (1..=10).contains(&visible_gap)
             && kind == COMPLEXREGION
             && PtInRegion(region, 2, 2) == 0
             && PtInRegion(region, w - 3, h - 3) == 0
             && PtInRegion(region, w / 2, h / 2) != 0;
-        eprintln!(
-            "native popup: {w}x{h}, region {kind}, bottom {} (taskbar starts at 500)",
-            rect.bottom
-        );
+        eprintln!("native popup: {w}x{h}, region {kind}, visible gap {visible_gap}px");
         RESULT.set(ok);
         DeleteObject(region);
         0
@@ -101,7 +101,6 @@ fn native_popup_frame_is_rounded() {
                 right: 800,
                 bottom: 500,
             },
-            6,
         );
         track_at(hwnd, menu, point, flags);
         DestroyWindow(hwnd);

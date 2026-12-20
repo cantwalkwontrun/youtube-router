@@ -488,7 +488,9 @@ pub(super) unsafe fn handle(msg: u32, lp: LPARAM) -> bool {
 }
 
 // Anchor the edge nearest the taskbar, not the cursor inside it.
-fn anchor(point: &mut POINT, work: RECT, gap: i32) -> u32 {
+fn anchor(point: &mut POINT, work: RECT) -> u32 {
+    // Physical pixels, not DPI-scaled: allow for the inset popup frame.
+    let gap = 6;
     let mut flags = TPM_WORKAREA;
     if point.y >= work.bottom {
         point.y = work.bottom - gap;
@@ -515,34 +517,47 @@ fn popup_position(point: &mut POINT) -> u32 {
         if GetMonitorInfoW(monitor, &mut info) == 0 {
             return TPM_WORKAREA;
         }
-        let mut work = info.rcWork;
-        // Auto-hide can leave the entire monitor in rcWork while the bar is visible.
-        let bar = GetAncestor(WindowFromPoint(*point), GA_ROOT);
-        let mut r = RECT::default();
-        let mut gap = 6;
-        if !bar.is_null()
-            && matches!(
-                crate::window_access::class(bar as usize).as_str(),
-                "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-            )
-            && GetWindowRect(bar, &mut r) != 0
-        {
-            gap = (6 * GetDpiForWindow(bar).max(96) as i32 + 48) / 96;
-            let screen = info.rcMonitor;
-            if r.right - r.left > r.bottom - r.top {
-                if r.top - screen.top < screen.bottom - r.bottom {
-                    work.top = work.top.max(r.bottom);
-                } else {
-                    work.bottom = work.bottom.min(r.top);
+        // Overflow icons live in a separate flyout, sometimes far above the tray.
+        // Locate Explorer's taskbar on this monitor even when it isn't under the cursor.
+        for class in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+            let name = crate::native::wide(class);
+            let mut bar = ptr::null_mut();
+            loop {
+                bar = FindWindowExW(ptr::null_mut(), bar, name.as_ptr(), ptr::null());
+                if bar.is_null() {
+                    break;
                 }
-            } else if r.left - screen.left < screen.right - r.right {
-                work.left = work.left.max(r.right);
-            } else {
-                work.right = work.right.min(r.left);
+                let mut rect = RECT::default();
+                if MonitorFromWindow(bar, MONITOR_DEFAULTTONULL) == monitor
+                    && GetWindowRect(bar, &mut rect) != 0
+                    && rect.right > rect.left
+                    && rect.bottom > rect.top
+                {
+                    return anchor_to_bar(point, info.rcMonitor, info.rcWork, rect);
+                }
             }
         }
-        anchor(point, work, gap)
+        anchor(point, info.rcWork)
     }
+}
+
+fn anchor_to_bar(point: &mut POINT, screen: RECT, mut work: RECT, bar: RECT) -> u32 {
+    if bar.right - bar.left > bar.bottom - bar.top {
+        if bar.top - screen.top < screen.bottom - bar.bottom {
+            work.top = work.top.max(bar.bottom);
+            point.y = work.top - 1;
+        } else {
+            work.bottom = work.bottom.min(bar.top);
+            point.y = work.bottom;
+        }
+    } else if bar.left - screen.left < screen.right - bar.right {
+        work.left = work.left.max(bar.right);
+        point.x = work.left - 1;
+    } else {
+        work.right = work.right.min(bar.left);
+        point.x = work.right;
+    }
+    anchor(point, work)
 }
 
 /// Takes ownership of a freshly constructed popup and its submenus.
@@ -596,6 +611,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn overflow_icon_anchors_to_the_visible_bar_even_with_auto_hide() {
+        let screen = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        };
+        let bar = RECT {
+            top: 1020,
+            ..screen
+        };
+        for work in [
+            screen,
+            RECT {
+                bottom: 1020,
+                ..screen
+            },
+        ] {
+            let mut point = POINT { x: -250, y: 800 };
+            let flags = anchor_to_bar(&mut point, screen, work, bar);
+            assert_eq!(flags, TPM_WORKAREA | TPM_BOTTOMALIGN);
+            assert_eq!(point.x, -250);
+            assert!((1..=10).contains(&(bar.top - point.y)));
+        }
+    }
+
+    #[test]
     fn popup_clears_each_taskbar_edge_on_a_secondary_monitor() {
         let work = RECT {
             left: -1880,
@@ -611,7 +653,7 @@ mod tests {
             (-200, 500, -200, 500, 0),
         ] {
             let mut point = POINT { x, y };
-            assert_eq!(anchor(&mut point, work, 6), TPM_WORKAREA | alignment);
+            assert_eq!(anchor(&mut point, work), TPM_WORKAREA | alignment);
             assert_eq!((point.x, point.y), (expected_x, expected_y));
         }
     }
