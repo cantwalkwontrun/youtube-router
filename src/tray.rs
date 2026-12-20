@@ -56,6 +56,7 @@ const SETTINGS: usize = 201;
 const ABOUT: usize = 202;
 const EXIT: usize = 203;
 const STOP_ONLY: usize = 218;
+const REPAIR_PIN: usize = 219;
 const MANAGER_MENU: usize = 204;
 const HEALTH_TIMER: usize = 1;
 const AUDIO: usize = 205;
@@ -1182,6 +1183,81 @@ fn show_popup(menu: Popup) {
     }
 }
 
+enum PinResult {
+    Checked(bool),
+    Repaired(Result<()>),
+}
+thread_local! {
+    static PIN_JOB: RefCell<Option<std::thread::JoinHandle<PinResult>>> = const { RefCell::new(None) };
+    static PIN_MISMATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn check_pin(repair: bool) {
+    let started = PIN_JOB.with(|slot| {
+        let mut job = slot.borrow_mut();
+        if job.is_some() {
+            return false;
+        }
+        *job = std::thread::Builder::new()
+            .spawn(move || {
+                if repair {
+                    PinResult::Repaired(shell_integration::repair_taskbar_pin())
+                } else {
+                    PinResult::Checked(shell_integration::taskbar_pin_mismatch())
+                }
+            })
+            .ok();
+        job.is_some()
+    });
+    if repair && !started {
+        message(
+            "The taskbar check is busy or unavailable. Try again shortly.",
+            MB_ICONWARNING,
+        );
+    }
+}
+
+fn poll_pin() {
+    let Some(job) = PIN_JOB.with(|slot| {
+        let mut job = slot.borrow_mut();
+        if job.as_ref().is_some_and(|thread| thread.is_finished()) {
+            job.take()
+        } else {
+            None
+        }
+    }) else {
+        return;
+    };
+    match job.join() {
+        Ok(PinResult::Checked(mismatch)) => {
+            if !PIN_MISMATCH.with(|state| state.replace(mismatch)) && mismatch {
+                let mut data = notification(window(), ptr::null_mut());
+                data.uFlags = NIF_INFO;
+                data.dwInfoFlags = NIIF_WARNING;
+                let title = wide("YouTube may appear twice on your taskbar");
+                let detail = wide(
+                    "The Router shortcut does not match your default YouTube app. Right-click the Router tray icon and choose Repair taskbar shortcut.",
+                );
+                data.szInfoTitle[..title.len()].copy_from_slice(&title);
+                data.szInfo[..detail.len()].copy_from_slice(&detail);
+                unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+            }
+        }
+        Ok(PinResult::Repaired(Ok(()))) => {
+            PIN_MISMATCH.with(|state| state.set(false));
+            message(
+                "The matching Router shortcut is ready. If Explorer opened, pin the selected shortcut to your taskbar. If Windows still shows two icons, unpin the old Router shortcut and pin the matching one again.",
+                MB_ICONINFORMATION,
+            );
+        }
+        Ok(PinResult::Repaired(Err(error))) => notify_error(error),
+        Err(_) => message(
+            "The taskbar shortcut check could not finish. Choose Refresh browsers to try again.",
+            MB_ICONWARNING,
+        ),
+    }
+}
+
 enum UpdateJob {
     Checking(
         std::thread::JoinHandle<Option<Option<updates::Release>>>,
@@ -1408,6 +1484,9 @@ pub(super) fn tray_popup(
 
     menu.separator();
     menu.item(REFRESH, Glyph::Refresh, "Refresh browsers");
+    if PIN_MISMATCH.with(|state| state.get()) {
+        menu.item(REPAIR_PIN, Glyph::Repair, "Repair taskbar shortcut…");
+    }
     menu.item(TROUBLESHOOTING, Glyph::Repair, "Advanced troubleshooting…");
     menu.item(COPY_DIAGNOSTICS, Glyph::Copy, "Copy diagnostics");
     menu.item(OPEN_LOG, Glyph::Log, "Open log");
@@ -1461,7 +1540,17 @@ fn action(id: usize) {
         return;
     }
     match id {
-        REFRESH => refresh(),
+        REFRESH => {
+            refresh();
+            check_pin(false);
+        }
+        REPAIR_PIN => {
+            if confirm(
+                "Match the YouTube Router taskbar shortcut to your default YouTube app? Your browser windows will stay open.",
+            ) {
+                check_pin(true);
+            }
+        }
         SAVE => save_selection(),
         OPEN => open_window(),
         SETTINGS => show_settings(),
@@ -1662,6 +1751,7 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         })
     }) {
         let _ = add_tray();
+        check_pin(false);
         return 0;
     }
     match msg {
@@ -1725,6 +1815,7 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         WM_TIMER if wp == UPDATE_TIMER => {
             poll_updates();
+            poll_pin();
             0
         }
         WM_TIMER if wp == HEALTH_TIMER => {
@@ -2250,6 +2341,7 @@ pub fn run_with_intent(intent: Intent) -> Result<()> {
         }
         Err(error) => return Err(error),
     };
+    KnownRoots::system()?.migrate_legacy_directory()?;
     shell_integration::identify_manager()?;
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2274,6 +2366,7 @@ pub fn run_with_intent(intent: Intent) -> Result<()> {
         SetTimer(handle, UPDATE_TIMER, 1000, None);
     }
     diagnostics::record(Event::Started);
+    check_pin(false);
     if let Err(error) = profile_management::initialise(&roots) {
         if intent != Intent::Background {
             report_wizard_error(error);

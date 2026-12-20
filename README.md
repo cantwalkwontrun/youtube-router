@@ -212,7 +212,7 @@ Reload the new YouTube page after installing the suite. Existing standalone
 component userscripts should not run alongside the master suite.
 
 Settings are stored under
-`%LOCALAPPDATA%/YouTubeWindowRouterRustPrototype/browser-selection.json`.
+`%LOCALAPPDATA%/YouTube Router/browser-selection.json`.
 Blank profile data is stored below that directory's `BrowserProfiles`
 folder. Firefox/Zen use a separate profile directory; Chromium additionally uses
 its own user-data directory and `Default` subprofile. An ownership marker is
@@ -239,7 +239,7 @@ not a browser account ID. Do not share these records as a public template.
   router-owned launch shortcuts. Their browser data remains in place.
 - **Delete selected owned data** is recoverable removal, not permanent erasure.
   After native confirmation, owned profile directories are moved to
-  `%LOCALAPPDATA%/YouTubeWindowRouterRustPrototype/RemovedProfiles`, preserving
+  `%LOCALAPPDATA%/YouTube Router/RemovedProfiles`, preserving
   sign-ins, extensions and other local data there for recovery. They no longer
   appear as active setups. Linked profiles and running browsers are refused.
   Keep the recovery folder private; it still contains the removed profile data.

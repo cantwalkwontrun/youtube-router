@@ -116,8 +116,43 @@ pub struct BrowserSelection {
     pub schema_version: u32,
     pub browser_kind: BrowserKind,
     pub executable_path: String,
+    #[serde(deserialize_with = "read_profile_directory")]
     pub profile_directory: String,
     pub web_app_id: Option<String>,
+}
+
+// Old backups and saved setup steps can still contain the pre-rename path.
+fn read_profile_directory<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<String, D::Error> {
+    let mut value = String::deserialize(reader)?;
+    const OLD: &str = r"%LOCALAPPDATA%\YouTubeWindowRouterRustPrototype\BrowserProfiles\";
+    if value
+        .get(..OLD.len())
+        .is_some_and(|prefix| prefix.replace('/', "\\").eq_ignore_ascii_case(OLD))
+    {
+        value.replace_range(
+            ..OLD.len(),
+            r"%LOCALAPPDATA%\YouTube Router\BrowserProfiles\",
+        );
+    }
+    Ok(value)
+}
+
+#[test]
+fn only_managed_profile_paths_move() {
+    for (folder, expected) in [
+        ("YouTubeWindowRouterRustPrototype", "YouTube Router"),
+        (
+            "YouTubeWindowRouterRustPrototype2",
+            "YouTubeWindowRouterRustPrototype2",
+        ),
+    ] {
+        let path = format!(r"%LOCALAPPDATA%\{folder}\BrowserProfiles\Zen\example");
+        let reader = serde::de::value::StringDeserializer::<serde::de::value::Error>::new(path);
+        assert_eq!(
+            read_profile_directory(reader).unwrap(),
+            format!(r"%LOCALAPPDATA%\{expected}\BrowserProfiles\Zen\example")
+        );
+    }
 }
 
 pub fn safe_label(value: &str, fallback: &str) -> String {

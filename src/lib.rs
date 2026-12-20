@@ -44,6 +44,7 @@ pub enum RouterError {
     BrowserUnavailable,
     ProfileUnavailable,
     StorageUnavailable,
+    MigrationBlocked,
     MetadataInvalid,
     ExistingRouterRunning,
     PrototypeAlreadyRunning,
@@ -71,7 +72,10 @@ impl RouterError {
             Self::ProfileUnavailable => {
                 "The selected profile is no longer available in that browser."
             }
-            Self::StorageUnavailable => "Prototype settings could not be read or saved.",
+            Self::StorageUnavailable => "YouTube Router settings could not be read or saved.",
+            Self::MigrationBlocked => {
+                "Could not rename the old settings folder. Close Router browser profiles and check for an existing YouTube Router folder in %LOCALAPPDATA%. No folders were merged."
+            }
             Self::MetadataInvalid => {
                 "Browser metadata is invalid, ambiguous or exceeds its size limit."
             }

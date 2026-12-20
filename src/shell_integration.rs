@@ -237,7 +237,7 @@ fn read_link(path: &Path) -> Result<LinkDetails> {
         let value = properties
             .GetValue(&PKEY_AppUserModel_ID)
             .map_err(|_| RouterError::MetadataInvalid)?;
-        let mut app_id = [0u16; 128];
+        let mut app_id = [0u16; 4096];
         PropVariantToString(&value, &mut app_id).map_err(|_| RouterError::MetadataInvalid)?;
         Ok(LinkDetails {
             target: paths::normalise(&read_text(&target)?)?,
@@ -357,7 +357,20 @@ fn move_exclusive(source: &Path, destination: &Path) -> Result<()> {
 }
 
 fn ensure_link(path: &Path, paths: &ShellPaths, spec: &LinkSpec) -> Result<()> {
-    let initial = status(path, paths, spec);
+    update_link(path, paths, spec, None)
+}
+
+fn update_link(
+    path: &Path,
+    paths: &ShellPaths,
+    spec: &LinkSpec,
+    prior: Option<&LinkSpec>,
+) -> Result<()> {
+    let expected = prior.unwrap_or(spec);
+    let initial = status(path, paths, expected);
+    if prior.is_some() && initial != ShortcutState::Owned {
+        return Err(RouterError::ShellConflict);
+    }
     if !matches!(initial, ShortcutState::Absent | ShortcutState::Owned) {
         return Err(if initial == ShortcutState::Foreign {
             RouterError::ShellConflict
@@ -394,14 +407,14 @@ fn ensure_link(path: &Path, paths: &ShellPaths, spec: &LinkSpec) -> Result<()> {
         prepared = true;
         prepared_bytes = Some(read_bounded(&temporary, MAX_LINK_BYTES)?);
         paths::no_redirected_ancestors(path)?;
-        if status(path, paths, spec) != initial {
+        if status(path, paths, expected) != initial {
             return Err(RouterError::StorageUnavailable);
         }
         if initial == ShortcutState::Owned {
             if backup.exists() {
                 return Err(RouterError::StorageUnavailable);
             }
-            if !owned(&read_link(path)?, paths, spec)
+            if !owned(&read_link(path)?, paths, expected)
                 || Some(read_bounded(path, MAX_LINK_BYTES)?) != original
             {
                 return Err(RouterError::StorageUnavailable);
@@ -466,7 +479,7 @@ fn ensure_link(path: &Path, paths: &ShellPaths, spec: &LinkSpec) -> Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     // On any failure retain the exact old recovery copy, outside shell folders.
-    if result.is_ok() && backup_is_original {
+    if result.is_ok() && backup_is_original && prior.is_none() {
         let _ = fs::remove_file(&backup);
     }
     result
@@ -607,6 +620,18 @@ pub fn remove_owned_profile_shortcuts(id: &str) -> Result<()> {
 /// Prepare a launcher for manual pinning. Only a registered Gecko YouTube app
 /// has a verified per-app identity here; never group ordinary browser windows.
 pub fn prepare_taskbar_shortcut() -> Result<PathBuf> {
+    let (paths, app) = taskbar_target()?;
+    let output = paths::KnownRoots::system()?
+        .prototype_directory()?
+        .join("Taskbar")
+        .join(PIN_NAME);
+    prepare_taskbar_link(&paths, &output, &app)?;
+    Ok(output)
+}
+
+const PIN_NAME: &str = "YouTube Router.lnk";
+
+fn taskbar_target() -> Result<(ShellPaths, crate::native_app::NativeApp)> {
     let roots = paths::KnownRoots::system()?;
     let selection = crate::store::load(&roots)?.ok_or(RouterError::InvalidSelection)?;
     let id = selection
@@ -625,12 +650,40 @@ pub fn prepare_taskbar_shortcut() -> Result<PathBuf> {
     if !paths.executable.is_file() {
         return Err(RouterError::StorageUnavailable);
     }
-    let output = roots
-        .prototype_directory()?
-        .join("Taskbar")
-        .join("YouTube Router.lnk");
-    prepare_taskbar_link(&paths, &output, &app)?;
-    Ok(output)
+    Ok((paths, app))
+}
+
+fn taskbar_spec(paths: &ShellPaths, app: &crate::native_app::NativeApp) -> Result<LinkSpec> {
+    let native = read_link(&app.shortcut)?;
+    if !crate::extensions::uuid(&app.id) || !native.app_id.eq_ignore_ascii_case(&app.id) {
+        return Err(RouterError::NativeRegistrationInvalid);
+    }
+    Ok(LinkSpec {
+        arguments: Vec::new(),
+        description: "YouTube Router — Manage profiles and launchers from the tray.".into(),
+        app_id: native.app_id,
+        icon: paths.icon(None)?,
+    })
+}
+
+// Never infer ownership from the filename or the taskbar identity alone.
+fn existing_pin(path: &Path, paths: &ShellPaths, spec: &LinkSpec) -> Result<LinkSpec> {
+    paths::no_redirected_ancestors(path)?;
+    let details = read_link(path)?;
+    // Explorer can use the executable path as the identity of a plain pin.
+    // Only accept this exact executable. The target, arguments and description
+    // must still match the Router launcher below.
+    let path_id =
+        paths::normalise(&details.app_id).is_ok_and(|id| paths::equal(&id, &paths.executable));
+    if !path_id && !crate::extensions::uuid(&details.app_id) && details.app_id != MANAGER_APP_ID {
+        return Err(RouterError::ShellConflict);
+    }
+    let mut old = spec.clone();
+    old.app_id = details.app_id.clone();
+    if !owned(&details, paths, &old) {
+        return Err(RouterError::ShellConflict);
+    }
+    Ok(old)
 }
 
 fn prepare_taskbar_link(
@@ -638,17 +691,74 @@ fn prepare_taskbar_link(
     output: &Path,
     app: &crate::native_app::NativeApp,
 ) -> Result<()> {
-    let native = read_link(&app.shortcut)?;
-    if !crate::extensions::uuid(&app.id) || !native.app_id.eq_ignore_ascii_case(&app.id) {
-        return Err(RouterError::NativeRegistrationInvalid);
+    let spec = taskbar_spec(paths, app)?;
+    if status(output, paths, &spec) == ShortcutState::Foreign {
+        let old = existing_pin(output, paths, &spec)?;
+        return update_link(output, paths, &spec, Some(&old));
     }
-    let spec = LinkSpec {
-        arguments: Vec::new(),
-        description: "YouTube Router — Manage profiles and launchers from the tray.".into(),
-        app_id: native.app_id,
-        icon: paths.icon(None)?,
-    };
     ensure_link(output, paths, &spec)
+}
+
+fn pin_path() -> Result<PathBuf> {
+    let pin = known_folder(&windows::Win32::UI::Shell::FOLDERID_RoamingAppData)?
+        .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
+        .join(PIN_NAME);
+    paths::no_redirected_ancestors(&pin)?;
+    Ok(pin)
+}
+
+pub fn taskbar_pin_mismatch() -> bool {
+    let Ok(pin) = pin_path() else { return false };
+    if !pin.is_file() {
+        return false;
+    }
+    let Ok((paths, app)) = taskbar_target() else {
+        return false;
+    };
+    let Ok(spec) = taskbar_spec(&paths, &app) else {
+        return false;
+    };
+    existing_pin(&pin, &paths, &spec).is_ok_and(|old| old.app_id != spec.app_id)
+}
+
+fn reveal_launcher(path: &Path) -> Result<()> {
+    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+    let mut buf = [0; 512];
+    let len = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return Err(RouterError::WindowsFailure);
+    }
+    let root = String::from_utf16(&buf[..len]).map_err(|_| RouterError::InvalidPath)?;
+    std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
+        .arg("/select,")
+        .arg(path)
+        .spawn()
+        .map_err(|_| RouterError::WindowsFailure)?;
+    Ok(())
+}
+
+pub fn repair_taskbar_pin() -> Result<()> {
+    use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify};
+    let pin = pin_path()?;
+    if !pin
+        .try_exists()
+        .map_err(|_| RouterError::StorageUnavailable)?
+    {
+        return reveal_launcher(&prepare_taskbar_shortcut()?);
+    }
+    let (paths, app) = taskbar_target()?;
+    let spec = taskbar_spec(&paths, &app)?;
+    let old = existing_pin(&pin, &paths, &spec)?;
+    update_link(&pin, &paths, &spec, Some(&old))?;
+    unsafe {
+        SHChangeNotify(
+            SHCNE_UPDATEITEM as i32,
+            SHCNF_PATHW,
+            native::wide(&pin).as_ptr().cast(),
+            ptr::null(),
+        );
+    }
+    Ok(())
 }
 
 pub fn create_manager_start_shortcut() -> Result<()> {
@@ -775,6 +885,56 @@ mod tests {
         let mut wrong = app;
         wrong.id = "11234567-89ab-cdef-0123-456789abcdef".into();
         assert!(prepare_taskbar_link(&paths, &output, &wrong).is_err());
+        cleanup(&fixture.0);
+    }
+
+    #[test]
+    fn pin_repair_recognises_explorer_executable_identity() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        let paths = fixture_paths(&fixture.0);
+        let pin = paths.desktop.join(PIN_NAME);
+        let mut old = startup_spec(&paths).unwrap();
+        old.arguments.clear();
+        old.app_id = paths.executable.to_string_lossy().into_owned();
+        let mut new = old.clone();
+        new.app_id = "11234567-89ab-cdef-0123-456789abcdef".into();
+        write_link(&pin, &paths, &old).unwrap();
+        let recognised = existing_pin(&pin, &paths, &new).unwrap();
+        update_link(&pin, &paths, &new, Some(&recognised)).unwrap();
+        assert!(complete(&read_link(&pin).unwrap(), &paths, &new));
+    }
+
+    #[test]
+    fn pin_repair_preserves_backup_and_rejects_foreign_or_missing_links() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        let paths = fixture_paths(&fixture.0);
+        let pin = paths.desktop.join(PIN_NAME);
+        let mut old = startup_spec(&paths).unwrap();
+        old.arguments.clear();
+        old.app_id = "01234567-89ab-cdef-0123-456789abcdef".into();
+        let mut new = old.clone();
+        new.app_id = "11234567-89ab-cdef-0123-456789abcdef".into();
+        assert!(update_link(&pin, &paths, &new, Some(&old)).is_err());
+        assert!(!pin.exists());
+        write_link(&pin, &paths, &old).unwrap();
+        let original = fs::read(&pin).unwrap();
+        let recognised = existing_pin(&pin, &paths, &new).unwrap();
+        assert_ne!(recognised.app_id, new.app_id);
+        update_link(&pin, &paths, &new, Some(&recognised)).unwrap();
+        assert!(complete(&read_link(&pin).unwrap(), &paths, &new));
+        assert!(
+            fs::read_dir(&paths.staging)
+                .unwrap()
+                .any(|entry| fs::read(entry.unwrap().path()).unwrap() == original)
+        );
+        assert!(update_link(&pin, &paths, &old, Some(&old)).is_err());
+        let mut other = new.clone();
+        other.arguments.push("--settings".into());
+        assert!(existing_pin(&pin, &paths, &other).is_err());
+        other = new.clone();
+        other.description.push('!');
+        assert!(existing_pin(&pin, &paths, &other).is_err());
+        assert!(complete(&read_link(&pin).unwrap(), &paths, &new));
         cleanup(&fixture.0);
     }
 

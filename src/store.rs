@@ -67,7 +67,7 @@ pub fn load(roots: &KnownRoots) -> Result<Option<BrowserSelection>> {
     }
 }
 
-pub const RECOVERY_MESSAGE: &str = "Saved settings could not be read. Saving and launching are disabled; no profile has been changed. Preserve profile-registry.json and its .previous backup in %LOCALAPPDATA%\\YouTubeWindowRouterRustPrototype for recovery; older setups use browser-selection.json. Do not delete BrowserProfiles.";
+pub const RECOVERY_MESSAGE: &str = "Saved settings could not be read. Saving and launching are disabled; no profile has been changed. Preserve profile-registry.json and its .previous backup in %LOCALAPPDATA%\\YouTube Router for recovery; older setups use browser-selection.json. Do not delete BrowserProfiles.";
 
 pub fn load_status(
     result: Result<Option<BrowserSelection>>,
@@ -183,7 +183,7 @@ mod tests {
         let roots = KnownRoots(vec![("%LOCALAPPDATA%", PathBuf::from(r"C:\Local"))]);
         assert_eq!(
             path(&roots).unwrap(),
-            PathBuf::from(r"C:\Local\YouTubeWindowRouterRustPrototype\browser-selection.json")
+            PathBuf::from(r"C:\Local\YouTube Router\browser-selection.json")
         );
     }
 

@@ -140,9 +140,31 @@ impl KnownRoots {
         Err(RouterError::InvalidPath)
     }
     pub fn prototype_directory(&self) -> Result<PathBuf> {
-        Ok(self
+        Ok(self.root("%LOCALAPPDATA%")?.join("YouTube Router"))
+    }
+
+    // Only the running manager, under the shared instance lock, may move data.
+    pub fn migrate_legacy_directory(&self) -> Result<()> {
+        let old = self
             .root("%LOCALAPPDATA%")?
-            .join("YouTubeWindowRouterRustPrototype"))
+            .join("YouTubeWindowRouterRustPrototype");
+        no_redirected_ancestors(&old)?;
+        if !old
+            .try_exists()
+            .map_err(|_| RouterError::StorageUnavailable)?
+        {
+            return Ok(());
+        }
+        let new = self.prototype_directory()?;
+        no_redirected_ancestors(&new)?;
+        if !old.is_dir()
+            || new
+                .try_exists()
+                .map_err(|_| RouterError::StorageUnavailable)?
+        {
+            return Err(RouterError::MigrationBlocked);
+        }
+        std::fs::rename(old, new).map_err(|_| RouterError::MigrationBlocked)
     }
 }
 
@@ -168,6 +190,28 @@ pub fn no_redirected_ancestors(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migration_preserves_contents_and_refuses_collisions() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        let roots = KnownRoots(vec![("%LOCALAPPDATA%", fixture.0.clone())]);
+        let old = fixture.0.join("YouTubeWindowRouterRustPrototype");
+        let new = fixture.0.join("YouTube Router");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::create_dir(&new).unwrap();
+        std::fs::write(old.join("profile-registry.json"), b"saved").unwrap();
+        assert!(matches!(
+            roots.migrate_legacy_directory(),
+            Err(RouterError::MigrationBlocked)
+        ));
+        std::fs::remove_dir(&new).unwrap();
+        roots.migrate_legacy_directory().unwrap();
+        roots.migrate_legacy_directory().unwrap();
+        assert!(!old.exists());
+        let file = new.join("profile-registry.json");
+        assert_eq!(std::fs::read(&file).unwrap(), b"saved");
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(new).unwrap();
+    }
     pub fn roots() -> KnownRoots {
         KnownRoots(vec![
             (
