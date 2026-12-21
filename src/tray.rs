@@ -56,6 +56,7 @@ const SETTINGS: usize = 201;
 const ABOUT: usize = 202;
 const EXIT: usize = 203;
 const STOP_ONLY: usize = 218;
+const STOP_FOR_UPDATE: usize = 220;
 const REPAIR_PIN: usize = 219;
 const MANAGER_MENU: usize = 204;
 const HEALTH_TIMER: usize = 1;
@@ -650,7 +651,10 @@ fn defer_action(id: usize) -> bool {
             return false;
         }
         // Exiting takes priority over another click while WebView2 is busy.
-        if !matches!(state.pending_action, Some(EXIT | STOP_ONLY)) {
+        if !matches!(
+            state.pending_action,
+            Some(EXIT | STOP_ONLY | STOP_FOR_UPDATE)
+        ) {
             state.pending_action = Some(id);
         }
         true
@@ -1281,7 +1285,7 @@ enum UpdateJob {
         updates::Release,
         Box<onboarding_host::update_dialog::Dialog>,
     ),
-    Installing(std::process::Child),
+    Installing(std::process::Child, String),
 }
 thread_local! {
     static JOB: RefCell<Option<UpdateJob>>=const{ RefCell::new(None) };
@@ -1335,16 +1339,20 @@ fn poll_updates() {
             };
             drop(dialog);
             if install {
-                if let Some(child) = updates::install(&release) {
-                    JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child))));
+                if let Ok(session) = native::random_identifier()
+                    && let Some(child) = updates::install(&release, &session)
+                {
+                    JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child, session))));
                 } else {
                     message("Unable to start the updater.", MB_ICONWARNING);
                 }
             }
         }
-        Some(UpdateJob::Installing(mut child)) => {
+        Some(UpdateJob::Installing(mut child, session)) => {
             match child.try_wait() {
-                Ok(None) => JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child)))),
+                Ok(None) => {
+                    JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child, session))))
+                }
                 _ => {
                     message(
                         "Update failed. Check your connection and folder permissions. The Router is still running.",
@@ -1653,10 +1661,24 @@ fn action(id: usize) {
                 );
             }
         }
-        EXIT | STOP_ONLY => unsafe {
+        EXIT | STOP_ONLY | STOP_FOR_UPDATE => unsafe {
+            let session = JOB.with(|slot| match slot.borrow().as_ref() {
+                Some(UpdateJob::Installing(_, id)) if id.len() == 32 => Some(id.clone()),
+                _ => None,
+            });
+            if id == STOP_FOR_UPDATE && session.is_none() {
+                return;
+            }
             activation::unmark_window(window());
             DestroyWindow(window());
-            crate::owned_windows::finish(id == EXIT);
+            crate::owned_windows::finish(
+                id == EXIT,
+                if id == STOP_FOR_UPDATE {
+                    session.as_deref()
+                } else {
+                    None
+                },
+            );
         },
         HIDE_WINDOW => unsafe {
             ShowWindow(window(), SW_HIDE);
@@ -1781,6 +1803,15 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             slot.try_borrow()
                 .is_ok_and(|s| s.as_ref().is_some_and(UiState::healthy))
         }) as isize,
+        activation::UPDATE_STOP => {
+            let token = activation::decode_profile(wp, lp);
+            if JOB.with(|slot| matches!(slot.try_borrow().as_deref(),Ok(Some(UpdateJob::Installing(_,key))) if Some(key)==token.as_ref())) {
+                unsafe{PostMessageW(handle,WM_COMMAND,STOP_FOR_UPDATE,0) as isize}
+            }else{0}
+        }
+        activation::UPDATE_RESTORE => activation::decode_profile(wp, lp)
+            .is_some_and(|token| crate::owned_windows::restore(&token))
+            as isize,
         activation::STOP_MESSAGE if wp == 0 && lp == 0 => unsafe {
             PostMessageW(handle, WM_COMMAND, STOP_ONLY, 0) as isize
         },

@@ -50,7 +50,9 @@ function Invoke-RouterUpdate {
     $exe = Join-Path $root 'YouTubeWindowRouterRust.exe'
     $script:owner = Get-Process -Id ([int]$env:YTR_PID)
     if ($owner.Path -ne $exe -or $env:YTR_TAG -cnotmatch '^v\d+\.\d+\.\d+$' -or $env:YTR_DIGEST -notmatch '^[0-9a-f]{64}$') { throw 'Invalid update request' }
-    $id = [guid]::NewGuid().ToString('N')
+    $id = $env:YTR_SESSION
+    if ($id -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid update session' }
+    $env:YTR_SESSION = $null
     $stage = Join-Path $root ".update-$id"
     $backup = Join-Path $root ".rollback-$id"
     [void][IO.Directory]::CreateDirectory($stage)
@@ -64,22 +66,34 @@ function Invoke-RouterUpdate {
         $wasHealthy = (Start-Process -FilePath $exe -ArgumentList '--health' -WindowStyle Hidden -Wait -PassThru).ExitCode -eq 0
         $stop = {
             if ($owner.HasExited) { throw 'Router exited' }
-            $request = Start-Process -FilePath $exe -ArgumentList '--stop' -WindowStyle Hidden -Wait -PassThru
-            if ($request.ExitCode -ne 0 -or !$owner.WaitForExit(20000)) { throw 'Cannot stop Router' }
+            $env:YTR_SESSION = $id
+            try {
+                $request = Start-Process -FilePath $exe -ArgumentList '--stop-for-update' -WindowStyle Hidden -Wait -PassThru
+            } finally { $env:YTR_SESSION = $null }
+            if ($request.ExitCode -ne 0 -or !$owner.WaitForExit(60000)) { throw 'Cannot stop Router' }
         }
         $start = {
             $router = Start-Process -FilePath $exe -ArgumentList '--background' -WindowStyle Hidden -PassThru
             if ($router.WaitForExit(4000)) { throw 'Router failed to restart' }
             if ($wasHealthy) {
                 for ($i = 0; $i -lt 8; $i++) {
-                    if ((Start-Process -FilePath $exe -ArgumentList '--health' -WindowStyle Hidden -Wait -PassThru).ExitCode -eq 0) { return }
+                    if ((Start-Process -FilePath $exe -ArgumentList '--health' -WindowStyle Hidden -Wait -PassThru).ExitCode -eq 0) { break }
                     if ($router.WaitForExit(1000)) { throw 'Router exited' }
                 }
-                if (!$router.HasExited) {
+                if ($i -eq 8 -and !$router.HasExited) {
                     Start-Process -FilePath $exe -ArgumentList '--stop' -WindowStyle Hidden -Wait
                     if (!$router.WaitForExit(20000)) { throw 'Router still running' }
                 }
-                throw 'Router failed its health check'
+                if ($i -eq 8) { throw 'Router failed its health check' }
+            }
+            # After a successful start (including rollback), deliver the one-use
+            # session before cleanup. Restore errors must not roll back a live app.
+            if (Test-Path -LiteralPath (Join-Path $stage 'resume.json')) {
+                $env:YTR_SESSION = $id
+                try {
+                    $restore = Start-Process -FilePath $exe -ArgumentList '--restore-update' -WindowStyle Hidden -Wait -PassThru
+                } catch { Write-Warning 'Could not restore YouTube windows' }
+                finally { $env:YTR_SESSION = $null }
             }
         }
         Replace-Router $root $stage $backup $files $stop $start

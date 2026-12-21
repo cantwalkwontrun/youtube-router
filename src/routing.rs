@@ -62,6 +62,40 @@ pub fn page_key(value: &str) -> Option<PageKey> {
         query: fields.into_iter().collect(),
     })
 }
+pub(crate) fn video_id(value: &str) -> Option<String> {
+    let key = page_key(value)?;
+    if key.path != "/watch" {
+        return None;
+    }
+    key.query
+        .into_iter()
+        .find(|(k, _)| k == "v")
+        .map(|(_, v)| v)
+        .filter(|v| valid_video(v))
+}
+
+#[test]
+fn resume_discards_unrelated_parameters_and_rejects_ambiguous_ids() {
+    assert_eq!(
+        video_id("https://www.youtube.com/watch?v=aBc-123_456&list=private&t=30").as_deref(),
+        Some("aBc-123_456")
+    );
+    for url in [
+        "https://www.youtube.com/watch?v=aBc-123_456&v=bBc-123_456",
+        "https://www.youtube.com.example.org/watch?v=aBc-123_456",
+        "https://www.youtube.com/watch?v=bad",
+    ] {
+        assert_eq!(video_id(url), None);
+    }
+}
+
+pub(crate) fn valid_video(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 pub fn same_page(address: &str, document: &str) -> bool {
     let candidate = if address.contains("://") {
         address.trim().to_string()

@@ -41,7 +41,12 @@ Updates use Windows curl and PowerShell. The helper checks the Windows x64 ZIP
 against GitHub's SHA-256 asset digest before stopping Router. This checks file
 integrity, not publisher identity. It replaces the executable, icon and runtime
 assets, keeps a `.rollback-…` folder and attempts recovery on failure. Router
-restarts in the tray; any active waveform scan ends. Browsers stay open.
+restarts in the tray; any active waveform scan ends. Before restarting, Router
+asks verified single YouTube windows it opened to close. After installation or
+rollback it reopens closed windows in their saved profiles. When available,
+the video ID and accessible seek position are used to resume playback.
+The temporary update folder holds profile IDs, window handles, video IDs and
+elapsed seconds until cleanup. Playlists, queues and playback state are not saved.
 
 ### Features
 
@@ -173,8 +178,7 @@ playback bugs. Startup is opt-in for new installations. No system service is ins
    existing profiles. Closing setup hides it and retains saved progress.
    Tray **Exit** asks verified YouTube windows opened during this Router session
    to close. It never kills the browser. Pre-existing windows, setup pages and
-   windows whose ownership is unclear stay open. Updates and `--stop` stop
-   Router without closing browser windows.
+   windows whose ownership is unclear stay open. Manual `--stop` leaves windows open.
 
 The wizard uses the installed Microsoft Edge WebView2 Runtime, not the Edge
 browser or a remote website. Its HTML, styles and scripts are embedded locally;

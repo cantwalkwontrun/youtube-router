@@ -30,6 +30,8 @@ pub const ACTIVATE_PROFILE_MESSAGE: u32 = WM_APP + 26;
 pub const ACTIVATE_PROFILES_MESSAGE: u32 = WM_APP + 27;
 pub(crate) const HEALTH_MESSAGE: u32 = WM_APP + 28;
 pub(crate) const STOP_MESSAGE: u32 = WM_APP + 29;
+pub(crate) const UPDATE_STOP: u32 = WM_APP + 32;
+pub(crate) const UPDATE_RESTORE: u32 = WM_APP + 33;
 const ROOT_CLASS: &str = "YouTubeWindowRouterRustPrototype.Settings";
 const PROPERTY: &str =
     "YouTubeWindowRouterRustPrototype.Activation.v1.4A412174-68B6-40CD-9E67-C9A9837AE06A";
@@ -302,6 +304,20 @@ fn post_candidate(window: HWND, expected: &ProcessIdentity) -> bool {
 }
 
 pub fn request_control(stop: bool) -> bool {
+    control(if stop { STOP_MESSAGE } else { HEALTH_MESSAGE }, 0, 0)
+}
+
+pub fn request_update_control(restore: bool) -> bool {
+    let Some((a, b)) = std::env::var("YTR_SESSION")
+        .ok()
+        .and_then(|id| encode_profile(&id))
+    else {
+        return false;
+    };
+    control(if restore { UPDATE_RESTORE } else { UPDATE_STOP }, a, b)
+}
+
+fn control(command: u32, a: usize, b: isize) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW,
     };
@@ -316,15 +332,14 @@ pub fn request_control(stop: bool) -> bool {
         return false;
     }
     let mut response = 0;
-    let command = if stop { STOP_MESSAGE } else { HEALTH_MESSAGE };
     // Only numeric commands with no payload. Stop is queued by the owner so the
     // calling thread never blocks on browser automation or worker shutdown.
     let sent = unsafe {
         SendMessageTimeoutW(
             window,
             command,
-            0,
-            0,
+            a,
+            b,
             SMTO_BLOCK | SMTO_ABORTIFHUNG,
             1500,
             &mut response,

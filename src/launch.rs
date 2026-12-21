@@ -124,15 +124,66 @@ pub fn plan(browser: &BrowserInstallation, profile: &BrowserProfile) -> Result<L
 }
 
 pub fn launch(selection: &BrowserSelection, roots: &KnownRoots) -> Result<()> {
+    launch_inner(selection, roots, None, false)
+}
+
+pub(crate) fn reopen(
+    selection: &BrowserSelection,
+    roots: &KnownRoots,
+    video: Option<&(String, Option<u32>)>,
+) -> Result<()> {
+    launch_inner(selection, roots, video, true)
+}
+
+fn launch_inner(
+    selection: &BrowserSelection,
+    roots: &KnownRoots,
+    video: Option<&(String, Option<u32>)>,
+    restoring: bool,
+) -> Result<()> {
     if native::legacy_router_running() {
         return Err(RouterError::ExistingRouterRunning);
     }
     let catalog = discovery::discover(roots);
     let (browser, profile) = validate_selection(selection, &catalog, roots)?;
-    let plan = selected_plan(selection, browser, profile, roots)?;
+    let mut plan = selected_plan(selection, browser, profile, roots)?;
+    if let Some((id, time)) = video {
+        resume_target(&mut plan, id, *time)?;
+    }
     let watch = crate::owned_windows::Watch::before(selection, browser, profile);
     let child = spawn_plan(plan)?;
-    watch.started(child);
+    watch.started(child, restoring);
+    Ok(())
+}
+
+fn resume_target(plan: &mut LaunchPlan, id: &str, time: Option<u32>) -> Result<()> {
+    if !crate::routing::valid_video(id) {
+        return Err(RouterError::InvalidSelection);
+    }
+    let arg = plan
+        .arguments
+        .iter_mut()
+        .find(|arg| {
+            matches!(
+                arg.to_str(),
+                Some(
+                    "https://www.youtube.com/"
+                        | "https://www.youtube.com/?feature=ytca"
+                        | "--app=https://www.youtube.com/"
+                )
+            )
+        })
+        .ok_or(RouterError::InvalidSelection)?;
+    let prefix = if arg.to_string_lossy().starts_with("--app=") {
+        "--app="
+    } else {
+        ""
+    };
+    let mut url = format!("{prefix}https://www.youtube.com/watch?v={id}");
+    if let Some(s @ 1..=604800) = time {
+        url.push_str(&format!("&t={s}s"));
+    }
+    *arg = url.into();
     Ok(())
 }
 
@@ -228,6 +279,27 @@ pub fn launch_extension(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_restores_only_a_valid_video_in_the_original_launch_mode() {
+        for kind in [
+            BrowserKind::Chrome,
+            BrowserKind::Firefox,
+            BrowserKind::Opera,
+        ] {
+            let (browser, profile) = fixture(kind);
+            let mut target = plan(&browser, &profile).unwrap();
+            let before = target.arguments.clone();
+            assert!(resume_target(&mut target, "--bad&url=1", None).is_err());
+            resume_target(&mut target, "aBc-123_456", Some(123)).unwrap();
+            let last = before.len() - 1;
+            assert_eq!(&target.arguments[..last], &before[..last]);
+            let prefix = if kind.app_window() { "--app=" } else { "" };
+            assert_eq!(
+                target.arguments[last].to_str().unwrap(),
+                format!("{prefix}https://www.youtube.com/watch?v=aBc-123_456&t=123s")
+            );
+        }
+    }
     fn fixture(kind: BrowserKind) -> (BrowserInstallation, BrowserProfile) {
         let profile = BrowserProfile {
             name: "Private profile".into(),

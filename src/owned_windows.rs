@@ -21,6 +21,7 @@ static WATCHERS: Mutex<Vec<thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 static ENDING: AtomicBool = AtomicBool::new(false);
 
 struct Window {
+    selection: Option<BrowserSelection>,
     id: WindowIdentity,
     exe: PathBuf,
     app: Option<String>,
@@ -94,17 +95,19 @@ fn single_youtube(evidence: &win::LaunchEvidence) -> bool {
     evidence.expected_origin && evidence.tabs <= 1
 }
 
-pub(crate) fn converted(id: WindowIdentity, exe: &Path, app: &str, kind: BrowserKind) {
+pub(crate) fn converted(id: WindowIdentity, exe: &Path, app: &str, selection: &BrowserSelection) {
     Window {
+        selection: Some(selection.clone()),
         id,
         exe: exe.into(),
         app: Some(app.into()),
-        kind,
+        kind: selection.browser_kind,
     }
     .remember()
 }
 
 pub(crate) struct Watch {
+    selection: BrowserSelection,
     before: Vec<WindowIdentity>,
     exe: PathBuf,
     profile: PathBuf,
@@ -119,6 +122,7 @@ impl Watch {
         profile: &BrowserProfile,
     ) -> Self {
         Self {
+            selection: selection.clone(),
             before: win::windows(&browser.executable),
             exe: browser.executable.clone(),
             profile: if browser.kind.gecko() {
@@ -130,7 +134,7 @@ impl Watch {
             app: selection.web_app_id.clone(),
         }
     }
-    pub(crate) fn started(self, child: std::process::Child) {
+    pub(crate) fn started(self, child: std::process::Child, restoring: bool) {
         let Ok(mut jobs) = WATCHERS.lock() else {
             return;
         };
@@ -183,6 +187,7 @@ impl Watch {
                     }
                     candidate = Some(id);
                     let window = Window {
+                        selection: Some(self.selection.clone()),
                         id,
                         exe: self.exe.clone(),
                         kind: self.kind,
@@ -195,15 +200,182 @@ impl Watch {
                 }
             })
         {
-            jobs.push(job)
+            if restoring {
+                // Serialise launches on the restore worker so the next window
+                // cannot be mistaken for this launcher's first candidate.
+                drop(jobs);
+                let _ = job.join();
+            } else {
+                jobs.push(job)
+            }
         }
     }
 }
 
-pub(crate) fn finish(close: bool) {
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Resume {
+    profile: String,
+    handle: usize,
+    video: Option<(String, Option<u32>)>,
+}
+
+fn session_file(token: &str) -> Option<PathBuf> {
+    if !crate::profile_registry::valid_id(token) {
+        return None;
+    }
+    let file = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join(format!(".update-{token}"))
+        .join("resume.json");
+    crate::paths::no_redirected_ancestors(&file).ok()?;
+    Some(file)
+}
+
+fn capture(
+    window: &Window,
+    entries: &[crate::profile_registry::NamedSetup],
+    automation: &Automation,
+) -> Option<Resume> {
+    let selection = window.selection.as_ref()?;
+    let entry = entries.iter().find(|e| &e.selection == selection)?;
+    if !window.valid() || !window.eligible() {
+        return None;
+    }
+    let handle = window.id.handle;
+    let read = || automation.inspect_launch(handle, window.kind.gecko()).ok();
+    let first = read()?;
+    if !single_youtube(&first) {
+        return None;
+    }
+    let video = if let Some(id) = first.video {
+        let time = automation.playback_seconds(handle);
+        let last = read()?;
+        if !single_youtube(&last) || last.video.as_ref() != Some(&id) {
+            return None;
+        }
+        Some((id, time))
+    } else {
+        None
+    };
+    Some(Resume {
+        profile: entry.id.clone(),
+        handle,
+        video,
+    })
+}
+
+fn save_session(windows: Vec<Window>, token: &str) {
+    let prepare = || {
+        let roots = crate::paths::KnownRoots::system().ok()?;
+        let entries = crate::profile_registry::list(&roots).ok()?;
+        let automation = Automation::new().ok()?;
+        let mut records = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        for window in &windows {
+            if Instant::now() >= deadline || records.len() >= 32 {
+                break;
+            }
+            if let Some(item) = capture(window, &entries, &automation) {
+                records.push(item);
+            }
+        }
+        if records.is_empty() {
+            return None;
+        }
+        let file = std::fs::File::create_new(session_file(token)?).ok()?;
+        serde_json::to_writer(&file, &records).ok()?;
+        file.sync_all().ok()?;
+        Some(records)
+    };
+    let records = prepare().unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    for window in windows {
+        let close = Instant::now() < deadline
+            && records.iter().any(|item| item.handle == window.id.handle)
+            && window.valid()
+            && window.eligible()
+            && Automation::new()
+                .and_then(|a| a.inspect_launch(window.id.handle, window.kind.gecko()))
+                .is_ok_and(|e| {
+                    single_youtube(&e)
+                        && records.iter().any(|r| {
+                            r.handle == window.id.handle
+                                && r.video.as_ref().map(|v| &v.0) == e.video.as_ref()
+                        })
+                });
+        window.release(close);
+    }
+}
+
+fn read_session(file: &Path) -> Option<Vec<Resume>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(16385)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 16384 {
+        return None;
+    }
+    let records: Vec<Resume> = serde_json::from_slice(&bytes).ok()?;
+    let mut seen = std::collections::HashSet::new();
+    if records.len() > 32
+        || records.iter().any(|r| {
+            r.handle == 0
+                || !seen.insert(r.handle)
+                || !crate::profile_registry::valid_id(&r.profile)
+                || r.video
+                    .as_ref()
+                    .is_some_and(|(v, _)| !crate::routing::valid_video(v))
+        })
+    {
+        return None;
+    }
+    Some(records)
+}
+
+pub(crate) fn restore(token: &str) -> bool {
+    let Some(path) = session_file(token) else {
+        return false;
+    };
+    let Some(records) = read_session(&path) else {
+        return false;
+    };
+    if std::fs::remove_file(path).is_err() {
+        return false;
+    }
+    thread::Builder::new()
+        .name("Restore YouTube windows".into())
+        .spawn(move || {
+            let Ok(roots) = crate::paths::KnownRoots::system() else {
+                return;
+            };
+            for record in records {
+                // A browser can veto WM_CLOSE. Never duplicate or force-close it.
+                if ENDING.load(Ordering::Acquire) {
+                    break;
+                }
+                if unsafe { IsWindow(record.handle as _) } != 0 {
+                    continue;
+                }
+                if let Ok(entry) = crate::profile_registry::resolve(&record.profile, &roots) {
+                    let _ = crate::launch::reopen(&entry.selection, &roots, record.video.as_ref());
+                }
+            }
+        })
+        .is_ok()
+}
+
+pub(crate) fn finish(close: bool, update: Option<&str>) {
     let deadline = Instant::now() + Duration::from_secs(2);
     if let Ok(jobs) = WATCHERS.lock() {
-        while close && jobs.iter().any(|job| !job.is_finished()) && Instant::now() < deadline {
+        while (close || update.is_some())
+            && jobs.iter().any(|job| !job.is_finished())
+            && Instant::now() < deadline
+        {
             thread::sleep(Duration::from_millis(25));
         }
     }
@@ -211,6 +383,10 @@ pub(crate) fn finish(close: bool) {
     let Ok(mut owned) = OWNED.lock() else { return };
     let windows = std::mem::take(&mut *owned);
     drop(owned);
+    if let Some(token) = update {
+        save_session(windows, token);
+        return;
+    }
     for window in windows {
         let request = close && window.valid() && window.eligible();
         window.release(request);
@@ -221,6 +397,24 @@ pub(crate) fn finish(close: bool) {
 mod tests {
     use super::*;
     use std::ptr;
+    #[test]
+    fn update_session_rejects_duplicate_windows_and_untrusted_targets() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        let file = fixture.0.join("bounded.bin");
+        assert!(session_file("../other").is_none());
+        let mut item = Resume {
+            profile: "0123456789abcdef0123456789abcdef".into(),
+            handle: 32,
+            video: Some(("aBc-123_456".into(), Some(98))),
+        };
+        std::fs::write(&file, serde_json::to_vec(&[&item]).unwrap()).unwrap();
+        assert_eq!(read_session(&file).unwrap()[0].video, item.video);
+        std::fs::write(&file, serde_json::to_vec(&[&item, &item]).unwrap()).unwrap();
+        assert!(read_session(&file).is_none());
+        item.video = Some(("https://example.org".into(), None));
+        std::fs::write(&file, serde_json::to_vec(&[&item]).unwrap()).unwrap();
+        assert!(read_session(&file).is_none());
+    }
     #[test]
     fn navigation_and_added_tabs_prevent_close() {
         let mut evidence = win::LaunchEvidence {
@@ -258,6 +452,7 @@ mod tests {
                 assert!(!hwnd.is_null());
                 let id = win::identity(hwnd as usize, &exe).unwrap();
                 Window {
+                    selection: None,
                     id,
                     exe: exe.clone(),
                     app: None,
@@ -273,6 +468,7 @@ mod tests {
                 |hwnd, msg: &mut MSG| PeekMessageW(msg, hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE) != 0;
             let id = owned.id;
             let fixture = || Window {
+                selection: None,
                 id,
                 exe: exe.clone(),
                 app: None,

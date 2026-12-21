@@ -23,6 +23,15 @@ fn main() -> ExitCode {
                 3
             });
         }
+        [arg] if arg == "--stop-for-update" || arg == "--restore-update" => {
+            return ExitCode::from(
+                if activation::request_update_control(arg == "--restore-update") {
+                    0
+                } else {
+                    2
+                },
+            );
+        }
         [arg] if arg == "--stop" => {
             return ExitCode::from(
                 if activation::request_control(true)

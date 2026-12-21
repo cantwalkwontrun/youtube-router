@@ -105,11 +105,12 @@ fn updater_shell() -> Option<Command> {
     Some(shell)
 }
 
-pub(super) fn install(release: &Release) -> Option<std::process::Child> {
+pub(super) fn install(release: &Release, session: &str) -> Option<std::process::Child> {
     let path = std::env::current_exe().ok()?;
     no_redirected_ancestors(&path).ok()?;
     updater_shell()?
         .current_dir(path.parent()?)
+        .env("YTR_SESSION", session)
         .env("YTR_TAG", &release.tag)
         .env("YTR_DIGEST", &release.digest)
         .env("YTR_PID", std::process::id().to_string())

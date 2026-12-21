@@ -426,7 +426,7 @@ impl Runtime {
                                 *window,
                                 &worker_executable,
                                 &app.id,
-                                selection.browser_kind,
+                                &selection,
                             );
                         }
                         let source_changed = !identities.contains(source)

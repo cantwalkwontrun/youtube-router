@@ -134,6 +134,8 @@ pub struct PageEvidence {
 pub struct LaunchEvidence {
     #[serde(skip)]
     pub(crate) tabs: usize,
+    #[serde(skip)]
+    pub(crate) video: Option<String>,
     pub expected_origin: bool,
     pub source: &'static str,
     pub visible_documents: usize,
@@ -403,10 +405,67 @@ impl Automation {
                 evidence.expected_origin = valid;
                 evidence.source = source;
             }
+            if evidence.expected_origin && evidence.visible_documents == 1 {
+                evidence.video = document.as_deref().and_then(crate::routing::video_id);
+                if document.is_none()
+                    && evidence.address_bar_available
+                    && let Some(value) = address
+                {
+                    evidence.video = crate::routing::video_id(&value)
+                        .or_else(|| crate::routing::video_id(&format!("https://{value}")));
+                }
+            }
             Ok(evidence)
         };
         operation().map_err(|_| RouterError::RoutingUnavailable)
     }
+    // YouTube exposes the seek bar as a slider measured in seconds. Never
+    // substitute another range (volume, brightness, etc.) for elapsed time.
+    pub(crate) fn playback_seconds(&self, handle: usize) -> Option<u32> {
+        unsafe {
+            let root = self.root(handle).ok()?;
+            let condition = self
+                .client
+                .CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &VARIANT::from(UIA_SliderControlTypeId.0),
+                )
+                .ok()?;
+            let sliders = root.FindAll(TreeScope_Descendants, &condition).ok()?;
+            let count = sliders.Length().ok()?;
+            if !(1..=32).contains(&count) {
+                return None;
+            }
+            let mut position = None;
+            for i in 0..count {
+                let slider = sliders.GetElement(i).ok()?;
+                if slider
+                    .CurrentName()
+                    .ok()?
+                    .to_string()
+                    .eq_ignore_ascii_case("Seek slider")
+                {
+                    if position.is_some() {
+                        return None;
+                    }
+                    let range = slider
+                        .GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(
+                            UIA_RangeValuePatternId,
+                        )
+                        .ok()?;
+                    let seconds = range.CurrentValue().ok()?;
+                    if !(1.0..=604800.0).contains(&seconds)
+                        || seconds >= range.CurrentMaximum().ok()?
+                    {
+                        return None;
+                    }
+                    position = Some(seconds as u32);
+                }
+            }
+            position
+        }
+    }
+
     pub fn invoke_add(
         &self,
         window: WindowIdentity,
