@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>YouTube Router</title>
+<style>
+@font-face{font-family:Roboto;src:url("{{ROBOTO}}") format("woff2");font-weight:100 900}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{color-scheme:dark;background:#19191c;color:#fafafa;font:15px/1.5 Roboto,"Segoe UI",sans-serif}
+body{margin:0;display:flex;flex-direction:column;height:100dvh;background:radial-gradient(ellipse 85% 65% at 5% 0%,#392028,transparent)}
+main{overflow:auto;flex:1;padding:26px 28px 16px;scrollbar-width:thin}
+header,button,footer,.mark,.row{display:flex;align-items:center}
+header{gap:18px}
+.mark{width:60px;flex:none}
+.mark svg{width:100%;height:auto}
+h1{font:700 28px/1.2 "YouTube Sans",Roboto,sans-serif;margin:0;letter-spacing:-.7px}
+#version{font-size:14px;color:#ff9ba9;margin-top:4px;font-weight:550}
+p{margin:18px 0 0;color:#dedee3;white-space:pre-wrap;overflow-wrap:anywhere}
+button{border:none;cursor:pointer;font:550 14px Roboto,sans-serif;color:inherit;gap:10px;background:none}
+button:focus-visible{outline:2px solid white;outline-offset:-3px}
+#credit{display:inline;padding:0;color:#ffabb6;font-size:inherit}
+#credit:hover{text-decoration:underline}
+section{margin-top:21px;border-radius:14px;background:#252529;border:1px solid #ffffff14;overflow:hidden}
+.row{padding:15px 16px;width:100%;gap:14px;text-align:left}
+.row+.row{border-top:1px solid #ffffff14}
+.row:hover{background:#323237}
+.row span{flex:1}
+small{display:block;color:#b5b5c0;font-size:13px;margin-top:4px;font-weight:400}
+.row svg{width:21px;height:21px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.row svg:last-child{width:16px;color:#aaaab4}
+footer{justify-content:flex-end;gap:10px;border-top:1px solid #ffffff12;background:#202024;padding:15px 28px}
+footer button{background:#39393f;border-radius:22px;padding:0 23px;min-height:39px}
+footer button:hover{background:#494950}
+#accept{background:#da1239}
+#accept:hover{background:#f21942}
+body:not(.about) .mark{width:39px}
+body:not(.about) h1{font-size:22px}
+</style>
+<body>
+<main>
+<header><div class="mark" aria-hidden="true">{{ROUTER_LOGO}}</div>
+<div><h1>YouTube Router</h1><div id="version"></div></div></header>
+<div id="about" hidden>
+<p>Open YouTube in a dedicated browser profile and switch between profiles from the Windows tray.</p>
+<p>Created by <button id="credit" title="View GitHub profile">@cantwalkwontrun</button></p>
+<section aria-label="Project links">
+<button class="row" id="repo"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></svg><span>View on GitHub<small>cantwalkwontrun/youtube-router</small></span></button>
+<button class="row" id="releases"><svg viewBox="0 0 24 24"><path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1.3"/></svg><span>Release notes<small>See what changed in each version</small></span></button>
+</section>
+</div>
+<p id="message" hidden></p>
+</main>
+<footer><button id="close" autofocus>Close</button><button id="accept" hidden>Continue</button></footer>
+<script>
+const data={{DATA}}, get=id=>document.getElementById(id), send=action=>window.ipc.postMessage(action);
+document.body.className=data.kind;
+if(data.kind==='about'){
+  get('version').textContent='Version '+data.version+'  ·  Windows';
+  get('about').hidden=false;
+  for(const id of ['credit','repo','releases']) get(id).onclick=()=>send(id);
+  for(const row of document.querySelectorAll('.row')) row.insertAdjacentHTML('beforeend','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>');
+}else{
+  document.querySelector('h1').textContent={warning:'Something went wrong',confirm:'Please confirm',info:'YouTube Router'}[data.kind];
+  get('message').hidden=false;
+  get('message').textContent=data.text;
+  if(data.kind==='confirm'){
+    get('close').textContent='Cancel';
+    get('accept').hidden=false;
+    get('accept').onclick=()=>send('accept');
+  }
+}
+get('close').onclick=()=>send('close');
+document.addEventListener('keydown',e=>{if(e.key==='Escape')send('close')});
+</script>
+</body></html>

@@ -44,6 +44,10 @@ pub(crate) fn confirm_local_action(value: &str) -> Result<bool> {
         {
             return Err(RouterError::WindowsFailure);
         }
+        use crate::onboarding_host::update_dialog::{Prompt, prompt};
+        if let Some(choice) = prompt(owner, Prompt::Confirm, value) {
+            return Ok(choice);
+        }
         Ok(MessageBoxW(
             owner,
             wide(value).as_ptr(),

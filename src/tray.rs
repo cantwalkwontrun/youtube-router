@@ -169,9 +169,19 @@ fn text(handle: HWND, value: &str) {
         SetWindowTextW(handle, wide(value).as_ptr());
     }
 }
+use crate::onboarding_host::update_dialog::{Prompt, prompt};
+
 fn message(value: &str, flags: MESSAGEBOX_STYLE) {
     // Never retain a Rust state borrow while a modal Win32 loop can re-enter us.
     let owner = window();
+    let kind = if flags == MB_ICONWARNING {
+        Prompt::Warning
+    } else {
+        Prompt::Info
+    };
+    if prompt(owner, kind, value).is_some() {
+        return;
+    }
     unsafe {
         MessageBoxW(
             owner,
@@ -185,6 +195,9 @@ pub fn notify_error(error: RouterError) {
     message(error.message(), MB_ICONWARNING);
 }
 fn confirm(value: &str) -> bool {
+    if let Some(choice) = prompt(window(), Prompt::Confirm, value) {
+        return choice;
+    }
     unsafe {
         MessageBoxW(
             window(),
@@ -1628,14 +1641,18 @@ fn action(id: usize) {
                 check_updates(false);
             }
         }
-        ABOUT => message(
-            concat!(
-                "YouTube Router ",
-                env!("CARGO_PKG_VERSION"),
-                "\n\nNative Windows tray/settings, named profiles, optional add-on setup, profile-bound launch shortcuts and extension settings. Optional Windows startup opens the tray only. Routing and Ctrl+T/Ctrl+N require a validated YouTube app and explicit native mode in Firefox or a dedicated Zen routing profile (WIP). Hard refresh stays with your browser. Chromium browsers are launch-only."
-            ),
-            MB_ICONINFORMATION,
-        ),
+        ABOUT => {
+            if prompt(window(), Prompt::About, "").is_none() {
+                message(
+                    concat!(
+                        "YouTube Router v",
+                        env!("CARGO_PKG_VERSION"),
+                        "\n\nCreated by cantwalkwontrun\nhttps://github.com/cantwalkwontrun/youtube-router"
+                    ),
+                    MB_ICONINFORMATION,
+                );
+            }
+        }
         EXIT | STOP_ONLY => unsafe {
             activation::unmark_window(window());
             DestroyWindow(window());

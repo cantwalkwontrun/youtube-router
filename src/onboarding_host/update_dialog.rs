@@ -60,6 +60,15 @@ pub(crate) struct Dialog {
 
 impl Dialog {
     pub(crate) fn new(owner: HWND, tag: &str, notes: &str) -> Result<Self, String> {
+        Self::open(
+            owner,
+            &document(concat!("v", env!("CARGO_PKG_VERSION")), tag, notes),
+            424,
+            None,
+        )
+    }
+
+    fn open(owner: HWND, html: &str, height: i32, kind: Option<Prompt>) -> Result<Self, String> {
         let directory = KnownRoots::system()
             .and_then(|r| r.prototype_directory())
             .map_err(|e| e.message())?
@@ -91,7 +100,12 @@ impl Dialog {
             let hwnd = CreateWindowExW(
                 0,
                 class.as_ptr(),
-                wide("YouTube Router").as_ptr(),
+                wide(if kind == Some(Prompt::About) {
+                    "About YouTube Router"
+                } else {
+                    "YouTube Router"
+                })
+                .as_ptr(),
                 style,
                 area.left,
                 area.top,
@@ -109,7 +123,7 @@ impl Dialog {
             let dpi = GetDpiForWindow(hwnd).max(96);
             let mut rect = RECT {
                 right: 556 * dpi as i32 / 96,
-                bottom: 424 * dpi as i32 / 96,
+                bottom: height * dpi as i32 / 96,
                 ..Default::default()
             };
             AdjustWindowRectExForDpi(&mut rect, style, 0, 0, dpi);
@@ -132,11 +146,7 @@ impl Dialog {
             }
             let icon = SendMessageW(owner, WM_GETICON, ICON_BIG as usize, 0);
             SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon);
-            let dialog = Self::build(
-                frame,
-                directory,
-                &document(concat!("v", env!("CARGO_PKG_VERSION")), tag, notes),
-            )?;
+            let dialog = Self::build(frame, directory, html, kind)?;
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             let _ = dialog.view.focus();
@@ -144,7 +154,12 @@ impl Dialog {
         }
     }
 
-    fn build(frame: Frame, directory: PathBuf, html: &str) -> Result<Self, String> {
+    fn build(
+        frame: Frame,
+        directory: PathBuf,
+        html: &str,
+        kind: Option<Prompt>,
+    ) -> Result<Self, String> {
         let response = Rc::new(Cell::new(None));
         let owner = unsafe { GetWindow(frame.0, GW_OWNER) };
         let decision = response.clone();
@@ -155,14 +170,40 @@ impl Dialog {
             (25, 25, 28, 255),
             move |_, body, _| {
                 if decision.get().is_none() {
-                    match body {
-                        "install" => decision.set(Some(true)),
-                        "later" => decision.set(Some(false)),
-                        _ => {}
+                    match (kind, body) {
+                        (None, "install") | (Some(Prompt::Confirm), "accept") => {
+                            decision.set(Some(true))
+                        }
+                        (None, "later") | (Some(_), "close") => decision.set(Some(false)),
+                        (Some(Prompt::About), action) => {
+                            if let Some(url) = project_link(action) {
+                                unsafe {
+                                    windows_sys::Win32::UI::Shell::ShellExecuteW(
+                                        owner,
+                                        wide("open").as_ptr(),
+                                        wide(url).as_ptr(),
+                                        ptr::null(),
+                                        ptr::null(),
+                                        SW_SHOWNORMAL,
+                                    );
+                                }
+                            }
+                            return;
+                        }
+                        _ => return,
                     }
                     if !owner.is_null() {
                         unsafe {
-                            PostMessageW(owner, UPDATE_RESPONSE, 0, 0);
+                            PostMessageW(
+                                owner,
+                                if kind.is_none() {
+                                    UPDATE_RESPONSE
+                                } else {
+                                    WM_NULL
+                                },
+                                0,
+                                0,
+                            );
                         }
                     }
                 }
@@ -185,11 +226,103 @@ impl Dialog {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Prompt {
+    About,
+    Info,
+    Warning,
+    Confirm,
+}
+
+fn project_link(action: &str) -> Option<&'static str> {
+    match action {
+        "credit" => Some("https://github.com/cantwalkwontrun"),
+        "repo" => Some("https://github.com/cantwalkwontrun/youtube-router"),
+        "releases" => Some("https://github.com/cantwalkwontrun/youtube-router/releases"),
+        _ => None,
+    }
+}
+
+fn prompt_page(kind: Prompt, text: &str) -> String {
+    let name = match kind {
+        Prompt::About => "about",
+        Prompt::Info => "info",
+        Prompt::Warning => "warning",
+        Prompt::Confirm => "confirm",
+    };
+    let data = serde_json::json!({"kind":name,"text":text,"version":env!("CARGO_PKG_VERSION")});
+    include_str!("../../assets/onboarding/dialog.html")
+        .replace(
+            "{{ROBOTO}}",
+            &data_uri(
+                "font/woff2",
+                include_bytes!("../../assets/onboarding/roboto-latin-wght-normal.woff2"),
+            ),
+        )
+        .replace(
+            "{{ROUTER_LOGO}}",
+            include_str!("../../assets/branding/router-tray.svg"),
+        )
+        .replace("{{DATA}}", &data.to_string().replace('<', "\\u003c"))
+}
+
+pub(crate) fn prompt(owner: HWND, kind: Prompt, text: &str) -> Option<bool> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+    if owner.is_null() || unsafe { IsWindowEnabled(owner) } == 0 {
+        return None;
+    }
+    let height = match kind {
+        Prompt::About => 442,
+        _ => {
+            let lines: usize = text
+                .lines()
+                .map(|l| l.chars().count().div_ceil(56).max(1))
+                .sum();
+            186 + 24 * lines.min(12) as i32
+        }
+    };
+    let dialog = Dialog::open(owner, &prompt_page(kind, text), height, Some(kind)).ok()?;
+    // Keep the owner responsive to shutdown and timers without permitting
+    // another click on the action being confirmed.
+    unsafe {
+        EnableWindow(owner, 0);
+        let mut msg = MSG::default();
+        let answer = loop {
+            if IsWindow(owner) == 0 {
+                break false;
+            }
+            if let Some(value) = dialog.decision() {
+                break value;
+            }
+            match GetMessageW(&mut msg, ptr::null_mut(), 0, 0) {
+                -1 => break false,
+                0 => {
+                    PostQuitMessage(msg.wParam as i32);
+                    break false;
+                }
+                _ => {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        };
+        if IsWindow(owner) != 0 {
+            EnableWindow(owner, 1);
+        }
+        Some(answer)
+    }
+}
+
 pub(crate) const UPDATE_RESPONSE: u32 = WM_APP + 31;
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    #[test]
+    fn prompt_content_and_links_are_restricted() {
+        assert!(project_link("https://example.org").is_none());
+        assert!(!prompt_page(Prompt::Warning, "</script><img>").contains("<img>"));
+    }
     fn wait<T>(mut result: impl FnMut() -> Option<T>) -> T {
         let until = Instant::now() + Duration::from_secs(12);
         loop {
@@ -214,6 +347,70 @@ mod tests {
         assert!(page.contains(include_str!("../../assets/branding/router-tray.svg")));
         assert!(page.contains("\\u003c/script>"));
     }
+    #[test]
+    fn native_dark_prompts() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        for (kind, height, action, expected) in [
+            (
+                Prompt::About,
+                442,
+                "document.querySelector('#close').click()",
+                false,
+            ),
+            (
+                Prompt::Confirm,
+                234,
+                "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))",
+                false,
+            ),
+            (
+                Prompt::Confirm,
+                234,
+                "document.querySelector('#accept').click()",
+                true,
+            ),
+            (
+                Prompt::Warning,
+                234,
+                "document.querySelector('#close').click()",
+                false,
+            ),
+        ] {
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                    wide("STATIC").as_ptr(),
+                    ptr::null(),
+                    WS_POPUP,
+                    -30000,
+                    -30000,
+                    556,
+                    height,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                )
+            };
+            assert!(!hwnd.is_null());
+            let page = prompt_page(kind, &"Message ".repeat(150));
+            let dialog =
+                Dialog::build(Frame(hwnd), fixture.0.join("prompts"), &page, Some(kind)).unwrap();
+            wait(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                dialog.view.evaluate_script_with_callback("document.readyState==='complete' && !!document.querySelector('#close')?.onclick && document.fonts.status==='loaded' && (document.querySelector('main').scrollHeight>document.querySelector('main').clientHeight)===document.querySelector('#about').hidden",move|v|{let _=tx.send(v=="true");}).unwrap();
+                wait(|| rx.try_recv().ok()).then_some(())
+            });
+            if kind == Prompt::About && std::env::var_os("ROUTER_UPDATE_PREVIEW").is_some() {
+                let preview = capture_view(&dialog.view).unwrap();
+                std::fs::write(".build/about.png", wait(|| preview.take_result()).unwrap())
+                    .unwrap();
+            }
+            dialog.view.evaluate_script(action).unwrap();
+            assert_eq!(wait(|| dialog.response.get()), expected);
+        }
+    }
+
     #[test]
     fn native_webview_update_choices() {
         let fixture = crate::test_support::FixtureDirectory::new();
@@ -244,7 +441,8 @@ mod tests {
             assert!(!hwnd.is_null());
             let text = "The tray menu now opens clear of the taskbar so Exit stays visible. Menus and submenus have rounded corners, while the highlighted row stays rectangular.\n\nExit now asks YouTube windows opened by the current Router session to close. Router leaves pre-existing windows and windows it cannot identify alone. Updating still keeps your browser windows open.";
             let html = document("v0.3.1", "v0.3.2", text);
-            let dialog = Dialog::build(Frame(hwnd), fixture.0.join("update-view"), &html).unwrap();
+            let dialog =
+                Dialog::build(Frame(hwnd), fixture.0.join("update-view"), &html, None).unwrap();
             wait(|| {
                 let (tx, rx) = std::sync::mpsc::channel();
                 dialog.view.evaluate_script_with_callback("!!document.querySelector('#next') && document.querySelector('#next').textContent.includes('v0.3.2')",move |v|{let _=tx.send(v=="true");}).unwrap();
