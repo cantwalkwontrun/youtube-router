@@ -96,21 +96,24 @@ pub(super) fn check() -> Option<Option<Release>> {
     parse(&result.stdout, env!("CARGO_PKG_VERSION"))
 }
 
+fn updater_shell() -> Option<Command> {
+    let mut shell = system_tool(r"WindowsPowerShell\v1.0\powershell.exe")?;
+    // Let Windows PowerShell discover its own modules even when launched from pwsh.
+    shell
+        .env_remove("PSModulePath")
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+    Some(shell)
+}
+
 pub(super) fn install(release: &Release) -> Option<std::process::Child> {
     let path = std::env::current_exe().ok()?;
     no_redirected_ancestors(&path).ok()?;
-    system_tool(r"WindowsPowerShell\v1.0\powershell.exe")?
+    updater_shell()?
         .current_dir(path.parent()?)
         .env("YTR_TAG", &release.tag)
         .env("YTR_DIGEST", &release.digest)
         .env("YTR_PID", std::process::id().to_string())
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            include_str!("../scripts/Update.ps1"),
-        ])
+        .arg(include_str!("../scripts/Update.ps1"))
         .spawn()
         .ok()
 }
@@ -163,6 +166,22 @@ pub(super) fn save(enabled: bool) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updater_discovers_windows_checksum_module() {
+        let mut shell = updater_shell().unwrap();
+        assert!(
+            shell
+                .get_envs()
+                .any(|(key, value)| key == "PSModulePath" && value.is_none())
+        );
+        let output = shell
+            .arg("$ErrorActionPreference = 'Stop'; (Get-FileHash -LiteralPath 'Cargo.toml' -Algorithm SHA256).Hash")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(String::from_utf8(output.stdout).unwrap().trim().len(), 64);
+    }
     #[test]
     fn stable_upgrade_only() {
         let mut data = serde_json::json!({"draft":false,"prerelease":false,"tag_name":"v0.10.0","assets":[{"name":"YouTube-Router-v0.10.0-win-x64.zip","digest":format!("sha256:{}","a".repeat(64))}]});
