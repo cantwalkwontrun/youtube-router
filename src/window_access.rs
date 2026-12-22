@@ -143,6 +143,12 @@ pub struct LaunchEvidence {
     pub document_value_available: bool,
     pub matching_documents: usize,
 }
+fn observe_document(evidence: &mut LaunchEvidence, document: Option<&str>) {
+    if document.is_some_and(launch_origin) {
+        evidence.matching_documents += 1;
+        evidence.video = document.and_then(crate::routing::video_id);
+    }
+}
 fn launch_origin(value: &str) -> bool {
     crate::routing::page_key(value).is_some() || value.starts_with("https://consent.youtube.com/")
 }
@@ -356,9 +362,7 @@ impl Automation {
                         evidence.visible_documents += 1;
                         document = Self::value(&element).filter(|value| !value.trim().is_empty());
                         evidence.document_value_available |= document.is_some();
-                        if document.as_deref().is_some_and(launch_origin) {
-                            evidence.matching_documents += 1;
-                        }
+                        observe_document(&mut evidence, document.as_deref());
                     }
                     continue; // Page content cannot impersonate browser chrome.
                 }
@@ -405,15 +409,15 @@ impl Automation {
                 evidence.expected_origin = valid;
                 evidence.source = source;
             }
-            if evidence.expected_origin && evidence.visible_documents == 1 {
-                evidence.video = document.as_deref().and_then(crate::routing::video_id);
-                if document.is_none()
-                    && evidence.address_bar_available
-                    && let Some(value) = address
-                {
-                    evidence.video = crate::routing::video_id(&value)
-                        .or_else(|| crate::routing::video_id(&format!("https://{value}")));
-                }
+            if !evidence.expected_origin {
+                evidence.video = None;
+            } else if firefox
+                && document.is_none()
+                && evidence.address_bar_available
+                && let Some(value) = address
+            {
+                evidence.video = crate::routing::video_id(&value)
+                    .or_else(|| crate::routing::video_id(&format!("https://{value}")));
             }
             Ok(evidence)
         };
@@ -603,6 +607,22 @@ mod tests {
         assert!(!launch_origin("https://consent.youtube.com.evil/"));
         assert!(!launch_origin("https://user@consent.youtube.com/"));
     }
+    #[test]
+    fn chromium_keeps_video_when_another_surface_is_visible() {
+        let mut evidence = LaunchEvidence::default();
+        observe_document(
+            &mut evidence,
+            Some("https://www.youtube.com/watch?v=aBc-123_456"),
+        );
+        observe_document(&mut evidence, Some("edge://sidebar"));
+        assert_eq!(evidence.video.as_deref(), Some("aBc-123_456"));
+        observe_document(
+            &mut evidence,
+            Some("https://www.youtube.com/watch?v=aBc-123_457"),
+        );
+        assert!(!chromium_launch_origin(3, evidence.matching_documents).0);
+    }
+
     #[test]
     fn chromium_launch_needs_a_unique_matching_outer_document() {
         assert!(chromium_launch_origin(1, 1).0);

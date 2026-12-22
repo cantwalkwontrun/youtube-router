@@ -45,6 +45,15 @@ function Replace-Router($root,$stage,$backup,$files,[scriptblock]$stop,[scriptbl
     }
 }
 
+function Request-RouterRestore($manifest, [scriptblock]$send) {
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
+        if ((& $send) -eq 0) { return $true }
+        if ($attempt -lt 2) { Start-Sleep -Milliseconds 500 }
+    }
+    return $false
+}
+
 function Invoke-RouterUpdate {
     $root = (Get-Location).ProviderPath
     $exe = Join-Path $root 'YouTubeWindowRouterRust.exe'
@@ -88,18 +97,28 @@ function Invoke-RouterUpdate {
             }
             # After a successful start (including rollback), deliver the one-use
             # session before cleanup. Restore errors must not roll back a live app.
-            if (Test-Path -LiteralPath (Join-Path $stage 'resume.json')) {
+            try {
+                $manifest = Join-Path $stage 'resume.json'
+                if (!(Test-Path -LiteralPath $manifest)) { return }
                 $env:YTR_SESSION = $id
-                try {
-                    $restore = Start-Process -FilePath $exe -ArgumentList '--restore-update' -WindowStyle Hidden -Wait -PassThru
-                } catch { Write-Warning 'Could not restore YouTube windows' }
-                finally { $env:YTR_SESSION = $null }
-            }
+                $accepted = Request-RouterRestore $manifest {
+                    (Start-Process -FilePath $exe -ArgumentList '--restore-update' -WindowStyle Hidden -Wait -PassThru).ExitCode
+                }
+                if (!$accepted) { throw 'Restore not acknowledged' }
+            } catch {
+                $script:restoreWarning = $true
+            } finally { $env:YTR_SESSION = $null }
         }
         Replace-Router $root $stage $backup $files $stop $start
     } finally {
         if ((Split-Path -Parent $stage) -eq $root -and (Split-Path -Leaf $stage) -eq ".update-$id") {
             Remove-Item -LiteralPath $stage -Force -Recurse
+        }
+        if ($script:restoreWarning) {
+            try {
+                Add-Type -AssemblyName System.Windows.Forms
+                [void][Windows.Forms.MessageBox]::Show('Router restarted but could not confirm window restoration. Open any missing windows from the tray.','YouTube Router')
+            } catch { Write-Warning 'Could not confirm window restoration' }
         }
     }
 }

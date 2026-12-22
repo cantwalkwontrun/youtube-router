@@ -1,6 +1,16 @@
 param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Digest)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\Update.ps1"
+$script:requests = 0
+if (!(Request-RouterRestore $Package {
+    $script:requests++
+    if ($script:requests -eq 1) { return 2 }
+    return 0
+}) -or $script:requests -ne 2) { throw 'Transient rejection not retried' }
+$script:requests = 0
+if ((Request-RouterRestore $Package { $script:requests++; return 2 }) -or $script:requests -ne 3) {
+    throw 'Persistent rejection not bounded'
+}
 $base = Join-Path ([IO.Path]::GetTempPath()) ("Router test " + [guid]::NewGuid().ToString('N'))
 $root = Join-Path $base 'app'
 $stage = Join-Path $base 'stage'

@@ -59,9 +59,9 @@ impl Window {
             owned.push(self);
         }
     }
-    fn release(self, close: bool) {
+    fn release(self, close: bool) -> bool {
         if !self.valid() {
-            return;
+            return false;
         }
         let removed = unsafe { RemovePropW(self.id.handle as _, marker().as_ptr()) };
         if close
@@ -69,9 +69,10 @@ impl Window {
             && win::matches(self.id, &self.exe)
         {
             unsafe {
-                PostMessageW(self.id.handle as _, WM_CLOSE, 0, 0);
+                return PostMessageW(self.id.handle as _, WM_CLOSE, 0, 0) != 0;
             }
         }
+        false
     }
     fn eligible(&self) -> bool {
         if !win::matches(self.id, &self.exe) {
@@ -284,12 +285,19 @@ fn save_session(windows: Vec<Window>, token: &str) {
         if records.is_empty() {
             return None;
         }
-        let file = std::fs::File::create_new(session_file(token)?).ok()?;
+        let path = session_file(token)?;
+        let file = std::fs::File::create_new(&path).ok()?;
         serde_json::to_writer(&file, &records).ok()?;
         file.sync_all().ok()?;
-        Some(records)
+        Some((records, path))
     };
-    let records = prepare().unwrap_or_default();
+    let Some((mut records, path)) = prepare() else {
+        for window in windows {
+            window.release(false);
+        }
+        return;
+    };
+    let mut sent = std::collections::HashSet::new();
     let deadline = Instant::now() + Duration::from_secs(12);
     for window in windows {
         let close = Instant::now() < deadline
@@ -305,8 +313,26 @@ fn save_session(windows: Vec<Window>, token: &str) {
                                 && r.video.as_ref().map(|v| &v.0) == e.video.as_ref()
                         })
                 });
-        window.release(close);
+        let handle = window.id.handle;
+        if window.release(close) {
+            sent.insert(handle);
+        }
     }
+    if sent.len() != records.len() {
+        records.retain(|r| sent.contains(&r.handle));
+        if replace_session(&path, &records).is_err() {
+            crate::diagnostics::record(crate::diagnostics::Event::LaunchFailed);
+        }
+    }
+}
+
+fn replace_session(path: &Path, records: &[Resume]) -> std::io::Result<()> {
+    let pending = path.with_extension("pending");
+    let file = std::fs::File::create_new(&pending)?;
+    serde_json::to_writer(&file, records)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(pending, path)
 }
 
 fn read_session(file: &Path) -> Option<Vec<Resume>> {
@@ -344,15 +370,24 @@ pub(crate) fn restore(token: &str) -> bool {
     let Some(records) = read_session(&path) else {
         return false;
     };
-    if std::fs::remove_file(path).is_err() {
+    let Ok(roots) = crate::paths::KnownRoots::system() else {
         return false;
-    }
-    thread::Builder::new()
+    };
+    let (start, ready) = std::sync::mpsc::channel();
+    let worker = thread::Builder::new()
         .name("Restore YouTube windows".into())
         .spawn(move || {
-            let Ok(roots) = crate::paths::KnownRoots::system() else {
+            if ready.recv().is_err() {
                 return;
-            };
+            }
+            let deadline = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < deadline
+                && records
+                    .iter()
+                    .any(|r| unsafe { IsWindow(r.handle as _) != 0 })
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
             for record in records {
                 // A browser can veto WM_CLOSE. Never duplicate or force-close it.
                 if ENDING.load(Ordering::Acquire) {
@@ -361,12 +396,18 @@ pub(crate) fn restore(token: &str) -> bool {
                 if unsafe { IsWindow(record.handle as _) } != 0 {
                     continue;
                 }
-                if let Ok(entry) = crate::profile_registry::resolve(&record.profile, &roots) {
-                    let _ = crate::launch::reopen(&entry.selection, &roots, record.video.as_ref());
+                if crate::profile_registry::resolve(&record.profile, &roots)
+                    .and_then(|entry| {
+                        crate::launch::reopen(&entry.selection, &roots, record.video.as_ref())
+                    })
+                    .is_err()
+                {
+                    crate::diagnostics::record(crate::diagnostics::Event::LaunchFailed);
                 }
             }
         })
-        .is_ok()
+        .is_ok();
+    worker && std::fs::remove_file(path).is_ok() && start.send(()).is_ok()
 }
 
 pub(crate) fn finish(close: bool, update: Option<&str>) {
@@ -397,6 +438,20 @@ pub(crate) fn finish(close: bool, update: Option<&str>) {
 mod tests {
     use super::*;
     use std::ptr;
+    #[test]
+    fn failed_filter_preserves_the_original_session() {
+        let fixture = crate::test_support::FixtureDirectory::new();
+        let file = fixture.0.join("bounded.bin");
+        let pending = file.with_extension("pending");
+        std::fs::write(&file, b"original").unwrap();
+        std::fs::write(&pending, b"busy").unwrap();
+        assert!(replace_session(&file, &[]).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"original");
+        std::fs::remove_file(pending).unwrap();
+        replace_session(&file, &[]).unwrap();
+        assert!(read_session(&file).unwrap().is_empty());
+    }
+
     #[test]
     fn update_session_rejects_duplicate_windows_and_untrusted_targets() {
         let fixture = crate::test_support::FixtureDirectory::new();

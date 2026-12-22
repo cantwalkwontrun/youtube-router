@@ -280,6 +280,29 @@ pub fn launch_extension(
 mod tests {
     use super::*;
     #[test]
+    fn native_resume_preserves_taskbar_binding_and_profile() {
+        let (browser, profile) = fixture(BrowserKind::Firefox);
+        for url in [
+            "https://www.youtube.com/",
+            "https://www.youtube.com/?feature=ytca",
+        ] {
+            let app = native_app::NativeApp {
+                id: "test".into(),
+                start_url: url.into(),
+                shortcut: PathBuf::new(),
+            };
+            let mut arguments = native_app::arguments(&app, &profile);
+            let mut target = LaunchPlan {
+                executable: browser.executable.clone(),
+                arguments: arguments.clone(),
+            };
+            resume_target(&mut target, "aBc-123_456", None).unwrap();
+            arguments[3] = "https://www.youtube.com/watch?v=aBc-123_456".into();
+            assert_eq!(target.arguments, arguments);
+        }
+    }
+
+    #[test]
     fn update_restores_only_a_valid_video_in_the_original_launch_mode() {
         for kind in [
             BrowserKind::Chrome,
