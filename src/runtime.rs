@@ -417,11 +417,9 @@ impl Runtime {
                                 && !before.contains(window)
                                 && routing::same_page(page, url)
                         });
-                        let target = converted.next();
+                        let target = converted.next().filter(|_| converted.next().is_none());
                         let verified = target.is_some();
-                        if let Some((window, _)) = target
-                            && converted.next().is_none()
-                        {
+                        if let Some((window, _)) = target {
                             crate::owned_windows::converted(
                                 *window,
                                 &worker_executable,

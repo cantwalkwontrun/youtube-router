@@ -1200,234 +1200,11 @@ fn show_popup(menu: Popup) {
     }
 }
 
-enum PinResult {
-    Checked(bool),
-    Repaired(Result<()>),
-}
-thread_local! {
-    static PIN_JOB: RefCell<Option<std::thread::JoinHandle<PinResult>>> = const { RefCell::new(None) };
-    static PIN_MISMATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
+mod pin;
+use pin::{check_pin, poll_pin};
 
-fn check_pin(repair: bool) {
-    let started = PIN_JOB.with(|slot| {
-        let mut job = slot.borrow_mut();
-        if job.is_some() {
-            return false;
-        }
-        *job = std::thread::Builder::new()
-            .spawn(move || {
-                if repair {
-                    PinResult::Repaired(shell_integration::repair_taskbar_pin())
-                } else {
-                    PinResult::Checked(shell_integration::taskbar_pin_mismatch())
-                }
-            })
-            .ok();
-        job.is_some()
-    });
-    if repair && !started {
-        message(
-            "The taskbar check is busy or unavailable. Try again shortly.",
-            MB_ICONWARNING,
-        );
-    }
-}
-
-fn poll_pin() {
-    let Some(job) = PIN_JOB.with(|slot| {
-        let mut job = slot.borrow_mut();
-        if job.as_ref().is_some_and(|thread| thread.is_finished()) {
-            job.take()
-        } else {
-            None
-        }
-    }) else {
-        return;
-    };
-    match job.join() {
-        Ok(PinResult::Checked(mismatch)) => {
-            if !PIN_MISMATCH.with(|state| state.replace(mismatch)) && mismatch {
-                let mut data = notification(window(), ptr::null_mut());
-                data.uFlags = NIF_INFO;
-                data.dwInfoFlags = NIIF_WARNING;
-                let title = wide("YouTube may appear twice on your taskbar");
-                let detail = wide(
-                    "The Router shortcut does not match your default YouTube app. Right-click the Router tray icon and choose Repair taskbar shortcut.",
-                );
-                data.szInfoTitle[..title.len()].copy_from_slice(&title);
-                data.szInfo[..detail.len()].copy_from_slice(&detail);
-                unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
-            }
-        }
-        Ok(PinResult::Repaired(Ok(()))) => {
-            PIN_MISMATCH.with(|state| state.set(false));
-            message(
-                "The matching Router shortcut is ready. If Explorer opened, pin the selected shortcut to your taskbar. If Windows still shows two icons, unpin the old Router shortcut and pin the matching one again.",
-                MB_ICONINFORMATION,
-            );
-        }
-        Ok(PinResult::Repaired(Err(error))) => notify_error(error),
-        Err(_) => message(
-            "The taskbar shortcut check could not finish. Choose Refresh browsers to try again.",
-            MB_ICONWARNING,
-        ),
-    }
-}
-
-enum UpdateJob {
-    Checking(
-        std::thread::JoinHandle<Option<Option<updates::Release>>>,
-        bool,
-    ),
-    Opening,
-    Offer(
-        updates::Release,
-        Box<onboarding_host::update_dialog::Dialog>,
-    ),
-    Installing(std::process::Child, String),
-}
-thread_local! {
-    static JOB: RefCell<Option<UpdateJob>>=const{ RefCell::new(None) };
-    static NEXT_CHECK: std::cell::Cell<Option<std::time::Instant>>=const{std::cell::Cell::new(None)};
-}
-fn check_updates(manual: bool) {
-    let busy = JOB.with(|slot| {
-        let mut job = slot.borrow_mut();
-        match job.as_mut() {
-            Some(UpdateJob::Checking(_, requested)) => {
-                *requested |= manual;
-                true
-            }
-            Some(_) => true,
-            None => {
-                *job = std::thread::Builder::new()
-                    .spawn(updates::check)
-                    .ok()
-                    .map(|thread| UpdateJob::Checking(thread, manual));
-                job.is_none()
-            }
-        }
-    });
-    if busy && manual {
-        message(
-            "An update is already in progress or could not be started.",
-            MB_ICONINFORMATION,
-        );
-    }
-}
-fn poll_updates() {
-    let job = JOB.with(|slot| slot.take());
-    match job {
-        None => {
-            let now = std::time::Instant::now();
-            if NEXT_CHECK.with(|at| at.get().is_some_and(|t| now < t)) {
-                return;
-            }
-            NEXT_CHECK.with(|at| at.set(Some(now + std::time::Duration::from_secs(900))));
-            if updates::last_check().is_some_and(updates::due) && updates::save(true).is_some() {
-                check_updates(false);
-            }
-        }
-        Some(UpdateJob::Opening) => {
-            JOB.with(|slot| slot.replace(Some(UpdateJob::Opening)));
-        }
-        Some(UpdateJob::Offer(release, dialog)) => {
-            let Some(install) = dialog.decision() else {
-                JOB.with(|slot| slot.replace(Some(UpdateJob::Offer(release, dialog))));
-                return;
-            };
-            drop(dialog);
-            if install {
-                if let Ok(session) = native::random_identifier()
-                    && let Some(child) = updates::install(&release, &session)
-                {
-                    JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child, session))));
-                } else {
-                    message("Unable to start the updater.", MB_ICONWARNING);
-                }
-            }
-        }
-        Some(UpdateJob::Installing(mut child, session)) => {
-            match child.try_wait() {
-                Ok(None) => {
-                    JOB.with(|slot| slot.replace(Some(UpdateJob::Installing(child, session))))
-                }
-                _ => {
-                    message(
-                        "Update failed. Check your connection and folder permissions. The Router is still running.",
-                        MB_ICONWARNING,
-                    );
-                    None
-                }
-            };
-        }
-        Some(UpdateJob::Checking(thread, manual)) => {
-            if !thread.is_finished() {
-                JOB.with(|slot| slot.replace(Some(UpdateJob::Checking(thread, manual))));
-                return;
-            }
-            let result = thread.join().ok().flatten();
-            if !manual && updates::last_check().is_none() {
-                return;
-            }
-            match result {
-                Some(Some(release)) if manual => {
-                    JOB.with(|slot| slot.replace(Some(UpdateJob::Opening)));
-                    let Some(_guard) = WizardActivity::begin() else {
-                        JOB.with(|slot| slot.take());
-                        return;
-                    };
-                    match onboarding_host::update_dialog::Dialog::new(
-                        window(),
-                        &release.tag,
-                        &release.notes,
-                    ) {
-                        Ok(dialog) => {
-                            JOB.with(|slot| {
-                                slot.replace(Some(UpdateJob::Offer(release, Box::new(dialog))))
-                            });
-                        }
-                        Err(_) => {
-                            JOB.with(|slot| slot.take());
-                            message(
-                                "Could not display the update. Check Microsoft Edge WebView2 Runtime or download the release from GitHub.",
-                                MB_ICONWARNING,
-                            );
-                        }
-                    }
-                }
-                Some(Some(release)) => {
-                    let mut data = notification(window(), ptr::null_mut());
-                    data.uFlags = NIF_INFO;
-                    data.dwInfoFlags = NIIF_INFO;
-                    let title = wide(format!("YouTube Router {} available", release.tag));
-                    data.szInfoTitle[..title.len()].copy_from_slice(&title);
-                    let text = format!("Choose Check for updates to install.\n{}", release.notes);
-                    for (out, c) in data.szInfo.iter_mut().take(254).zip(text.encode_utf16()) {
-                        *out = c;
-                    }
-                    unsafe {
-                        Shell_NotifyIconW(NIM_MODIFY, &data);
-                    }
-                }
-                Some(None) if manual => message(
-                    concat!(
-                        "YouTube Router v",
-                        env!("CARGO_PKG_VERSION"),
-                        " is up to date."
-                    ),
-                    MB_ICONINFORMATION,
-                ),
-                None if manual => message(
-                    "Could not check GitHub for a compatible release. Please retry later.",
-                    MB_ICONWARNING,
-                ),
-                _ => {}
-            }
-        }
-    }
-}
+mod update;
+use update::{check_updates, poll_updates};
 
 fn audio_menu() {
     if let Some(menu) = audio_popup(audio_enabled()) {
@@ -1505,7 +1282,7 @@ pub(super) fn tray_popup(
 
     menu.separator();
     menu.item(REFRESH, Glyph::Refresh, "Refresh browsers");
-    if PIN_MISMATCH.with(|state| state.get()) {
+    if pin::mismatch() {
         menu.item(REPAIR_PIN, Glyph::Repair, "Repair taskbar shortcut…");
     }
     menu.item(TROUBLESHOOTING, Glyph::Repair, "Advanced troubleshooting…");
@@ -1662,10 +1439,7 @@ fn action(id: usize) {
             }
         }
         EXIT | STOP_ONLY | STOP_FOR_UPDATE => unsafe {
-            let session = JOB.with(|slot| match slot.borrow().as_ref() {
-                Some(UpdateJob::Installing(_, id)) if id.len() == 32 => Some(id.clone()),
-                _ => None,
-            });
+            let session = update::installation_session();
             if id == STOP_FOR_UPDATE && session.is_none() {
                 return;
             }
@@ -1805,9 +1579,11 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }) as isize,
         activation::UPDATE_STOP => {
             let token = activation::decode_profile(wp, lp);
-            if JOB.with(|slot| matches!(slot.try_borrow().as_deref(),Ok(Some(UpdateJob::Installing(_,key))) if Some(key)==token.as_ref())) {
-                unsafe{PostMessageW(handle,WM_COMMAND,STOP_FOR_UPDATE,0) as isize}
-            }else{0}
+            if token.is_some() && token == update::installation_session() {
+                unsafe { PostMessageW(handle, WM_COMMAND, STOP_FOR_UPDATE, 0) as isize }
+            } else {
+                0
+            }
         }
         activation::UPDATE_RESTORE => activation::decode_profile(wp, lp)
             .is_some_and(|token| crate::owned_windows::restore(&token))
@@ -1872,10 +1648,11 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 let Some(state) = state.as_mut() else {
                     return false;
                 };
-                let unhealthy = state
-                    .runtime
-                    .as_ref()
-                    .is_some_and(|runtime| !runtime.healthy());
+                let Some(runtime) = state.runtime.as_ref() else {
+                    state.routing_warning = false;
+                    return false;
+                };
+                let unhealthy = !runtime.healthy();
                 let report = unhealthy && !state.routing_warning;
                 if !unhealthy && state.routing_warning {
                     diagnostics::record(Event::RoutingRecovered);
@@ -1961,8 +1738,7 @@ unsafe extern "system" fn proc(handle: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             0
         }
         WM_DESTROY => {
-            let job = JOB.with(|slot| slot.take());
-            drop(job);
+            update::shutdown();
             activation::unmark_window(handle);
             let wizard = UI.with(|slot| {
                 slot.borrow_mut()

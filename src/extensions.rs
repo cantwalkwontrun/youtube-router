@@ -68,7 +68,11 @@ pub fn parse(inventory: &[u8], prefs: Option<&str>) -> Result<Vec<ExtensionEntry
     }
     let mut seen = HashSet::new();
     let mut result = Vec::new();
-    for addon in addons {
+    // Gecko can retain a disabled copy of the same extension in another scope.
+    // Prefer active options regardless of inventory order.
+    let mut ordered: Vec<_> = addons.iter().collect();
+    ordered.sort_by_key(|addon| addon.get("active").and_then(|v| v.as_bool()) != Some(true));
+    for addon in ordered {
         let Some(id) = addon
             .get("id")
             .and_then(|v| v.as_str())
@@ -76,7 +80,7 @@ pub fn parse(inventory: &[u8], prefs: Option<&str>) -> Result<Vec<ExtensionEntry
         else {
             continue;
         };
-        if addon.get("type").and_then(|v| v.as_str()) != Some("extension") || !seen.insert(id) {
+        if addon.get("type").and_then(|v| v.as_str()) != Some("extension") {
             continue;
         };
         let Some(options) = addon
@@ -86,6 +90,9 @@ pub fn parse(inventory: &[u8], prefs: Option<&str>) -> Result<Vec<ExtensionEntry
         else {
             continue;
         };
+        if !seen.insert(id) {
+            continue;
+        }
         let standalone = addon.get("active").and_then(|v| v.as_bool()) == Some(true)
             && addon.get("optionsType").and_then(|v| v.as_i64()) == Some(3);
         let settings_url = if standalone {
@@ -146,6 +153,22 @@ mod tests {
             "-profile something",
         ] {
             assert!(options_url(value, UUID).is_none(), "{value}");
+        }
+    }
+    #[test]
+    fn active_options_win_over_stale_duplicates_in_either_order() {
+        let mapping = format!(r#"{{"test":"{UUID}"}}"#);
+        let prefs = format!(
+            "user_pref(\"extensions.webextensions.uuids\", {});",
+            serde_json::to_string(&mapping).unwrap()
+        );
+        let active = r#"{"id":"test","type":"extension","optionsURL":"options.html","active":true,"optionsType":3}"#;
+        let stale = r#"{"id":"test","type":"extension","optionsURL":"old.html","active":false}"#;
+        for (a, b) in [(active, stale), (stale, active)] {
+            let input = format!(r#"{{"addons":[{a},{b}]}}"#);
+            let entries = parse(input.as_bytes(), Some(&prefs)).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].settings_url, options_url("options.html", UUID));
         }
     }
     #[test]

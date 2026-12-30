@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchFixtureBrowser } from './fixture-browser.mjs';
 
 const source = readFileSync(new URL('../assets/onboarding/index.html', import.meta.url), 'utf8')
   .replace('{{ROBOTO}}','data:font/woff2;base64,' + readFileSync(new URL('../assets/onboarding/roboto-latin-wght-normal.woff2',import.meta.url)).toString('base64'))
   .replace('{{ROUTER_LOGO}}',readFileSync(new URL('../assets/branding/router-tray.svg',import.meta.url),'utf8'));
-const review = new URL('../.build/onboarding-review/', import.meta.url);
+const review = process.env.ROUTER_TEST_DIR
+  ? pathToFileURL(process.env.ROUTER_TEST_DIR + '/onboarding-review/')
+  : new URL('../.build/onboarding-review/', import.meta.url);
 const browsers = [
   {id:'b0',name:'Firefox',description:'Optional native app routing',experimental:false},
   {id:'b1',name:'Zen',description:'Optional app routing (WIP)',experimental:false},
@@ -119,7 +121,9 @@ test('onboarding UI: isolated interaction, accessibility and responsive review',
     }
     await update(page,{stage:'profiles',managedProfiles:extras.map(({name},i)=>({...managedProfiles[0],browser:name,id:String(i),name}))});
     for (const {name} of extras) {
+      await page.locator('.managed-card').first().getByRole('button',{name:'Rename',exact:true}).click();
       await page.locator('#manager-filter').selectOption(name);
+      assert.equal(await page.locator('#manager-rename').isVisible(),false);
       assert.equal(await page.locator('.managed-title').innerText(),name);
     }
   });

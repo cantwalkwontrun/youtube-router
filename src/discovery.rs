@@ -359,7 +359,13 @@ pub fn discover(roots: &KnownRoots) -> Vec<BrowserInstallation> {
                 Err(_) => continue,
             };
             // Owned profiles do not modify the browser's standard profile registry.
-            profiles.extend(crate::owned_profiles::discover(kind, roots));
+            let owned = crate::owned_profiles::discover(kind, roots);
+            profiles.retain(|p| {
+                !owned
+                    .iter()
+                    .any(|o| paths::equal(&o.directory, &p.directory))
+            });
+            profiles.extend(owned);
             seen.insert(key);
             catalog.push(BrowserInstallation {
                 kind,

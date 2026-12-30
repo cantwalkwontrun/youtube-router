@@ -798,13 +798,7 @@ mod tests {
         result
     }
     fn cleanup(root: &Path) {
-        assert!(
-            root.starts_with(
-                std::env::current_dir()
-                    .unwrap()
-                    .join(".build/test-fixtures")
-            )
-        );
+        assert!(root.starts_with(crate::test_support::fixture_root()));
         fn remove_contents(root: &Path) {
             for entry in fs::read_dir(root).unwrap() {
                 let path = entry.unwrap().path();

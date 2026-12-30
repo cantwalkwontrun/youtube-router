@@ -464,7 +464,7 @@
       $('managed-list').querySelectorAll('input[type=checkbox]').forEach(input => { input.checked = managerSelected.has(input.value); });
     }
     function renderManager() {
-      const records = managerRecords(), ids = new Set(records.map(profile => profile.id));
+      const records = managerRecords(), ids = new Map(records.map(profile => [profile.id,profile]));
       for (const id of managerSelected) if (!ids.has(id)) managerSelected.delete(id);
       if (managerRenameId && !ids.has(managerRenameId)) managerRenameId = null;
       const filter = $('manager-filter').value, filtered = records.filter(profile => filter === 'all' || profile.browser === filter), list = $('managed-list');
@@ -494,7 +494,7 @@
       }
       // The shared update path re-enables controls; restore row-specific guards.
       for (const button of list.querySelectorAll('button')) {
-        const profile = records.find(profile => profile.id === button.dataset.profileId);
+        const profile = ids.get(button.dataset.profileId);
         button.disabled = !profile || (button.dataset.managerAction !== 'renameManagedProfile' && !profile.available) || (button.dataset.managerAction === 'defaultManagedProfile' && profile.isDefault);
       }
       $('manager-empty').hidden = filtered.length !== 0;
@@ -633,7 +633,8 @@
       const error = stage === 'profiles' ? state.managerError : state.error;
       $('error-banner').hidden = !error || stage === 'recovery'; setText('error-text',error);
       if (stage === 'recovery') setText('recovery-error',state.error || 'Try again, or open troubleshooting for more options.');
-      renderBrowsers(browsers); renderProfiles(profiles);
+      if (stage === 'browser') renderBrowsers(browsers);
+      if (stage === 'profile') renderProfiles(profiles);
       if (stage === 'profiles') {
         if (managerPendingAction?.type === 'renameManagedProfile' && !error) managerRenameId = null;
         renderManager();
@@ -642,8 +643,8 @@
       setText('profile-lead', browserKind(browserName) === 'opera'
         ? browserName + ' support is WIP. Only Router-created profiles are available. Profile isolation hasn’t been verified.'
         : 'Which ' + browserName + ' profile should YouTube use?');
-      const gecko = renderAddons(browserName);
-      renderSummary(browserName,profiles);
+      const gecko = ['tampermonkey','suite','sponsorblock'].includes(stage) && renderAddons(browserName);
+      if (stage === 'ready') renderSummary(browserName,profiles);
       renderActions(stage,browsers,profiles,gecko);
       if (stage !== previousStage) requestAnimationFrame(() => { if (state.stage === stage) $(stage).querySelector('h1').focus({preventScroll:true}); });
       else if (previous && error && error !== (stage === 'profiles' ? previous.managerError : previous.error)) { $('error-banner').setAttribute('tabindex','-1'); $('error-banner').focus({preventScroll:false}); }
@@ -659,7 +660,7 @@
     $('continue').addEventListener('click', () => { if (!$('continue').disabled) send({type:primaryCommand}); });
     $('skip').addEventListener('click', () => { if (skipCommand) send({type:skipCommand}); });
     $('browser-profiles').addEventListener('change', event => { if (event.target.value) send({type:'selectProfile',id:event.target.value}); else event.target.value = state.selectedProfile || ''; });
-    $('manager-filter').addEventListener('change',() => { managerSelected.clear(); renderManager(); });
+    $('manager-filter').addEventListener('change',() => { managerSelected.clear(); managerRenameId = null; renderManager(); });
     $('manager-rename').addEventListener('submit',event => { event.preventDefault(); if (!managerRenameId) return; managerPendingAction={id:managerRenameId,type:'renameManagedProfile'}; send({type:'renameManagedProfile',id:managerRenameId,name:$('manager-name').value}); });
     $('manager-rename-cancel').addEventListener('click',() => { managerRenameId=null; $('manager-rename').hidden=true; $('profiles-title').focus({preventScroll:true}); });
     $('manager-remove').addEventListener('click',() => { if (!$('manager-remove').disabled) send({type:'removeManagedProfiles',ids:[...managerSelected]}); });

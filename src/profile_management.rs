@@ -375,9 +375,7 @@ mod tests {
                         .is_ok_and(|kind| !kind.is_dir() || unredirected(&entry.path()))
                 })
             }
-            let expected = std::env::current_dir()
-                .unwrap()
-                .join(".build/test-fixtures");
+            let expected = crate::test_support::fixture_root();
             if paths::within(&self.folder.0, &expected)
                 && paths::no_redirected_ancestors(&self.folder.0).is_ok()
                 && fs::read(self.folder.0.join(".profile-management-fixture"))

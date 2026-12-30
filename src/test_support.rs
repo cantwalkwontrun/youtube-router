@@ -1,4 +1,4 @@
-//! Generated fixtures stay in the prototype's ignored build directory.
+//! Isolate generated fixtures from installed profiles and other test runs.
 use std::{
     fs,
     path::PathBuf,
@@ -7,12 +7,18 @@ use std::{
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
+pub fn fixture_root() -> PathBuf {
+    std::env::var_os("ROUTER_TEST_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| std::env::current_dir().unwrap().join(".build"))
+        .join("test-fixtures")
+}
+
 pub struct FixtureDirectory(pub PathBuf);
 impl FixtureDirectory {
     pub fn new() -> Self {
-        let root = std::env::current_dir()
-            .unwrap()
-            .join(".build/test-fixtures");
+        let root = fixture_root();
         crate::paths::no_redirected_ancestors(&root).unwrap();
         fs::create_dir_all(&root).unwrap();
         let path = root.join(format!(

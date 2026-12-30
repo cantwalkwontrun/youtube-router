@@ -137,12 +137,13 @@ impl StabilityGate {
             return false;
         };
         if self.attempts.contains_key(&(window, key.clone())) {
+            self.invalidate(window);
             return false;
         };
         match self.candidates.get(&window) {
             Some((previous, first)) if previous == &key => now.saturating_sub(*first) >= 225,
             _ => {
-                if self.candidates.len() < 256 {
+                if self.candidates.len() < 256 || self.candidates.contains_key(&window) {
                     self.candidates.insert(window, (key, now));
                 }
                 false
@@ -241,6 +242,19 @@ mod tests {
             "https://www.youtube.com/results?search_query=a%26list%3Db",
             "https://www.youtube.com/results?search_query=a&list=b"
         ));
+    }
+    #[test]
+    fn attempted_page_interrupts_stability() {
+        let mut gate = StabilityGate::new();
+        let a = evidence();
+        let mut b = a.clone();
+        b.page = Some("https://www.youtube.com/feed/history".into());
+        b.address = b.page.clone();
+        assert!(gate.mark(window(), eligible(&b).unwrap()));
+        assert!(!gate.observe(window(), &a, 0));
+        assert!(!gate.observe(window(), &b, 150));
+        assert!(!gate.observe(window(), &a, 250));
+        assert!(gate.observe(window(), &a, 475));
     }
     #[test]
     fn preflight_failure_can_retry_after_fresh_evidence() {

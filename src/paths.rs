@@ -105,7 +105,8 @@ impl KnownRoots {
             }
             if within(&path, root) {
                 let full = path.to_string_lossy();
-                let suffix = &full[root.to_string_lossy().len() + 1..];
+                let prefix = root.to_string_lossy();
+                let suffix = &full[prefix.trim_end_matches('\\').len() + 1..];
                 if suffix.contains('%') {
                     return Err(RouterError::InvalidPath);
                 }
@@ -254,6 +255,15 @@ mod tests {
             Path::new(r"C:\Root")
         ));
         assert!(!within(Path::new(r"C:\Root"), Path::new(r"C:\Root")));
+    }
+    #[test]
+    fn drive_root_preserves_first_character() {
+        let roots = KnownRoots(vec![("%DRIVE%", PathBuf::from(r"D:\"))]);
+        for name in ["Profiles", "École"] {
+            let path = PathBuf::from(format!(r"D:\{name}"));
+            let token = roots.encode(&path).unwrap();
+            assert_eq!(roots.decode(&token).unwrap(), path);
+        }
     }
     #[test]
     fn portable_tokens_round_trip_without_private_roots() {

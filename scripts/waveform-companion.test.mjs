@@ -127,6 +127,39 @@ for (const engine of ["firefox", "chrome"]) {
                 assert.equal(await page.evaluate(() => waveformFixture.requests.filter(r => r.url.endsWith("/v1/cancel")).length), 1);
                 assert.deepEqual(await page.evaluate(() => [waveformFixture.playCalls, waveformFixture.pauseCalls, waveformFixture.nativeClicks]), [0, 0, 0]);
             });
+            await t.test("a timed-out scan releases ownership for retry", async t => {
+                const page = await open(browser, t);
+                await hover(page);
+                const scan = page.getByRole("button", { name: "Scan", exact: true });
+                await scan.click();
+                await page.getByText("Scanning full audio…", { exact: true }).waitFor();
+                await page.evaluate(() => {
+                    const now = Date.now;
+                    Date.now = () => now() + 331000;
+                });
+                await page.getByText("Scan timed out. Check the desktop app.", { exact: true }).waitFor();
+                await scan.click();
+                await page.getByText("Scanning full audio…", { exact: true }).waitFor();
+                assert.equal(await page.evaluate(() => waveformFixture.requests.filter(r => r.url.endsWith("/v1/scan")).length), 2);
+            });
+            await t.test("navigation releases overlays and accepts delayed replacement thumbnails", async t => {
+                const page = await open(browser, t);
+                for (const path of ["/feed/subscriptions", "/results?search_query=test", "/watch?v=" + A,
+                    "/shorts/" + B, "/@example", "/playlist?list=test", "/feed/history", "/"]) {
+                    await page.mouse.move(0, 0);
+                    await hover(page);
+                    await page.evaluate(async path => {
+                        const card = document.querySelector("ytd-video-renderer");
+                        document.dispatchEvent(new Event("yt-navigate-start"));
+                        history.pushState({}, "", path);
+                        if (card.querySelector(".yt-master-desktop-waveform")) throw Error("Overlay survived navigation");
+                        card.remove();
+                        await new Promise(resolve => requestAnimationFrame(resolve));
+                        document.body.append(card.cloneNode(true));
+                    }, path);
+                }
+                await hover(page);
+            });
             await t.test("declining confirmation does not start a scan", async t => {
                 const page = await open(browser, t);
                 await page.evaluate(() => { waveformFixture.confirm = false; });
@@ -161,6 +194,19 @@ for (const engine of ["firefox", "chrome"]) {
                 await page.locator("canvas").waitFor({ state: "visible" });
                 assert.equal(await page.evaluate(() => waveformFixture.requests.length), first);
             });
+            await t.test("detached card stops observing a remote scan", async t => {
+                const page = await open(browser, t, { mode: "scanning" });
+                await hover(page);
+                await page.getByRole("button", { name: "Cancel" }).waitFor();
+                await page.evaluate(() => {
+                    window.detached = document.querySelector("ytd-video-renderer");
+                    detached.remove();
+                });
+                await page.waitForTimeout(1300);
+                assert.deepEqual(await page.evaluate(() => [waveformFixture.requests.length,
+                    detached.querySelector(".yt-master-desktop-waveform") === null]), [1, true]);
+            });
+
             await t.test("recycled thumbnail loses stale waveform immediately", async t => {
                 const page = await open(browser, t, { mode: "complete" });
                 await hover(page);

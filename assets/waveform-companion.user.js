@@ -26,7 +26,8 @@
     let configuration = readConfiguration();
     let activeOverlay = null;
     let hoverTimer = 0;
-    let pendingVideo = null;
+    let pendingScan = null;
+    let session = 0;
     let pollingTimer = 0;
 
     function readConfiguration() {
@@ -57,11 +58,12 @@
     }
 
     function disable(cancelOwnScan = true) {
-        if (cancelOwnScan && pendingVideo && configuration.token) {
+        if (cancelOwnScan && pendingScan && configuration.token) {
             void request("POST", "/v1/cancel", {}).catch(() => {});
         }
         clearTimeout(pollingTimer);
-        pendingVideo = null;
+        pendingScan = null;
+        session++;
         configuration.enabled = false;
         saveConfiguration();
         removeOverlay();
@@ -74,6 +76,13 @@
         if (!match) {
             window.alert("That is not a valid desktop pairing code. Nothing was changed.");
             return;
+        }
+        if (configuration.token !== match[1]) {
+            session++;
+            clearTimeout(pollingTimer);
+            pendingScan = null;
+            removeOverlay();
+            cache.clear();
         }
         configuration.token = match[1];
         // Pairing does not implicitly enable thumbnail previews or start scans.
@@ -106,6 +115,7 @@
         // This privileged request runs in Tampermonkey's isolated context. The
         // bearer token is never written to the page DOM, URL, console or canvas.
         const token = configuration.token;
+        const generation = session;
         return new Promise((resolve, reject) => {
             let settled = false;
             let handle;
@@ -135,7 +145,7 @@
                 onload(response) {
                     if (settled) return;
                     if (response.status === 401) {
-                        disable(false);
+                        if (generation === session) disable(false);
                         finish(reject, new Error("Pair again after restarting the desktop scanner."));
                         return;
                     }
@@ -220,7 +230,16 @@
         setMessage(overlay, `Full audio · ${minutes}:${seconds}`);
     }
 
+    function currentOverlay(overlay) {
+        if (activeOverlay !== overlay) return false;
+        if (overlay.host.isConnected && overlay.panel.parentNode === overlay.host
+            && videoIdFor(overlay.host) === overlay.videoId) return true;
+        removeOverlay();
+        return false;
+    }
+
     async function loadCached(overlay) {
+        if (!currentOverlay(overlay)) return;
         if (cache.has(overlay.videoId)) {
             renderWaveform(overlay, cache.get(overlay.videoId));
             return;
@@ -228,6 +247,7 @@
         setMessage(overlay, "Checking desktop cache…");
         try {
             const result = await request("GET", `/v1/result/${overlay.videoId}`);
+            if (!currentOverlay(overlay)) return;
             if (result.status === "complete" && validWaveform(result.waveform, overlay.videoId)) {
                 remember(overlay.videoId, result.waveform);
                 renderWaveform(overlay, result.waveform);
@@ -235,7 +255,7 @@
                 setMessage(overlay, result.status === "cancelling" ? "Cancelling…" : "Scanning full audio…", "Cancel");
                 // A scan started by another tab is observed only whilst this
                 // thumbnail is hovered. It is not owned or cancelled by disable.
-                if (activeOverlay === overlay && configuration.enabled && pendingVideo !== overlay.videoId
+                if (activeOverlay === overlay && configuration.enabled && pendingScan?.videoId !== overlay.videoId
                     && Date.now() < overlay.observeDeadline) {
                     overlay.observeTimer = window.setTimeout(() => { void loadCached(overlay); }, 1000);
                 }
@@ -247,54 +267,62 @@
         }
     }
 
-    async function poll(videoId, deadline) {
+    async function poll(scan) {
+        if (pendingScan !== scan) return;
+        const { videoId, deadline } = scan;
         clearTimeout(pollingTimer);
-        if (pendingVideo !== videoId) return;
         try {
             const result = await request("GET", `/v1/result/${videoId}`);
-            if (pendingVideo !== videoId) return;
+            if (pendingScan !== scan) return;
             const overlay = activeOverlay?.videoId === videoId ? activeOverlay : null;
             if (result.status === "complete" && validWaveform(result.waveform, videoId)) {
                 remember(videoId, result.waveform);
-                pendingVideo = null;
+                pendingScan = null;
                 if (overlay) renderWaveform(overlay, result.waveform);
                 return;
             }
             if (result.status === "failed" || result.status === "cancelled" || result.status === "missing") {
-                pendingVideo = null;
+                pendingScan = null;
                 if (overlay) setMessage(overlay, result.status === "failed" ? "Scan failed. Check the desktop app." : "Full audio · not scanned", "Scan");
                 return;
             }
             if (Date.now() >= deadline) {
                 await cancelScan();
+                if (pendingScan !== scan) return;
+                pendingScan = null;
                 if (overlay) setMessage(overlay, "Scan timed out. Check the desktop app.", "Scan");
                 return;
             }
             if (overlay) setMessage(overlay, result.status === "cancelling" ? "Cancelling…" : "Scanning full audio…", "Cancel");
-            pollingTimer = window.setTimeout(() => { void poll(videoId, deadline); }, 1000);
+            pollingTimer = window.setTimeout(() => { void poll(scan); }, 1000);
         } catch (error) {
-            pendingVideo = null;
+            if (pendingScan !== scan) return;
+            pendingScan = null;
             if (activeOverlay?.videoId === videoId) setMessage(activeOverlay, error.message);
         }
     }
 
     async function cancelScan() {
         if (!configuration.token) return;
+        const owner = pendingScan;
         try { await request("POST", "/v1/cancel", {}); }
         catch { /* The native Disable/Exit commands also cancel an active scan. */ }
-        if (activeOverlay && pendingVideo === activeOverlay.videoId) setMessage(activeOverlay, "Cancelling…");
+        if (owner && pendingScan === owner && activeOverlay?.videoId === owner.videoId) setMessage(activeOverlay, "Cancelling…");
     }
 
     async function scan(overlay) {
-        if (!configuration.enabled || pendingVideo || videoIdFor(overlay.host) !== overlay.videoId) return;
+        if (!configuration.enabled || pendingScan || !currentOverlay(overlay)) return;
         if (!window.confirm("Scan the complete audio for this video? This downloads the audio and uses local CPU, memory and bandwidth. The playing video will not be changed.")) return;
-        pendingVideo = overlay.videoId;
+        const owner = { videoId: overlay.videoId };
+        pendingScan = owner;
         setMessage(overlay, "Starting full-audio scan…", "Cancel");
         try {
             await request("POST", "/v1/scan", { videoId: overlay.videoId });
-            void poll(overlay.videoId, Date.now() + 330 * 1000);
+            owner.deadline = Date.now() + 330 * 1000;
+            void poll(owner);
         } catch (error) {
-            pendingVideo = null;
+            if (pendingScan !== owner) return;
+            pendingScan = null;
             setMessage(overlay, error.message, "Scan");
         }
     }
@@ -321,7 +349,7 @@
         if (adjustedPosition) host.style.setProperty("position", "relative", originalPriority);
         host.append(panel);
         const observer = new MutationObserver(() => {
-            if (!host.isConnected || videoIdFor(host) !== videoId) removeOverlay();
+            currentOverlay(overlay);
         });
         observer.observe(host.parentElement || host, { childList: true, subtree: true, attributes: true, attributeFilter: ["href"] });
         const overlay = { host, videoId, panel, canvas, status, button, adjustedPosition, originalPosition, originalPriority, observer,
@@ -356,19 +384,20 @@
     document.addEventListener("pointerover", event => {
         if (!configuration.enabled || !configuration.token || !(event.target instanceof Element)) return;
         const host = event.target.closest(THUMBNAIL);
-        if (!host || (activeOverlay?.host === host && activeOverlay.videoId === videoIdFor(host))
-            || (event.relatedTarget instanceof Node && host.contains(event.relatedTarget))) return;
+        if (!host || (event.relatedTarget instanceof Node && host.contains(event.relatedTarget))
+            || (activeOverlay?.host === host && currentOverlay(activeOverlay))) return;
         clearTimeout(hoverTimer);
         hoverTimer = window.setTimeout(() => { showOverlay(host); }, 200);
     }, true);
     document.addEventListener("pointerout", event => {
-        if (!(event.target instanceof Element)) return;
+        if (!configuration.enabled || !configuration.token || !(event.target instanceof Element)) return;
         const host = event.target.closest(THUMBNAIL);
         if (!host || (event.relatedTarget instanceof Node && host.contains(event.relatedTarget))) return;
         clearTimeout(hoverTimer);
         if (activeOverlay?.host === host) removeOverlay();
     }, true);
     window.addEventListener("blur", removeOverlay);
+    window.addEventListener("pagehide", removeOverlay);
     document.addEventListener("yt-navigate-start", removeOverlay);
     document.addEventListener("visibilitychange", () => { if (document.hidden) removeOverlay(); });
 })();
